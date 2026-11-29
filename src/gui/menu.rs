@@ -177,19 +177,17 @@ impl App {
 
     pub(super) fn draw_tab_menu(&mut self) {
         let Some(mut m) = self.tab_menu.take() else { return };
-        let (s, k) = (sk(), self.scale);
+        let s = sk();
         let t = motion::part(self.motion.menu, motion::PANEL_MS);
         let real = m.r;
         m.r.y -= (1.0 - t) * 6.0;
-        self.rect(Rect::new(m.r.x - 1.0, m.r.y + 3.0, m.r.w + 2.0, m.r.h), [0, 0, 0, if s.light { 26 } else { 70 }], 10.0);
-        self.rect(m.r, s.field, 9.0);
-        self.gpu.ring(m.r.x * k, m.r.y * k, m.r.w * k, m.r.h * k, 1.0, s.hairline, 9.0 * k, gpu::NO_CLIP);
+        self.panel(m.r, 11.0, &design::LIST_SHADOW, t);
         for (n, (label, _)) in m.items.iter().enumerate() {
             let y = m.r.y + 5.0 + n as f32 * ROW;
             if m.hover == Some(n) {
-                self.rect(Rect::new(m.r.x + 5.0, y, m.r.w - 10.0, ROW), s.wash, 6.0);
+                self.rect(Rect::new(m.r.x + 5.0, y, m.r.w - 10.0, ROW), design::panel_wash(), 7.0);
             }
-            self.label(label, m.r.x + 16.0, y + 6.5, 13.5, 400, motion::fade(s.text, t), m.r.w - 30.0, UI_FONT);
+            self.label(label, m.r.x + 14.0, y + (ROW - 13.0 * 1.33) / 2.0, 13.0, 400, motion::fade(s.text, t), m.r.w - 28.0, UI_FONT);
         }
         m.r = real;
         self.tab_menu = Some(m);
@@ -297,19 +295,18 @@ impl App {
         if !self.peeking() {
             return;
         }
-        let (b, s, k) = (self.page_box(), sk(), self.scale);
+        let (b, s) = (self.page_box(), sk());
         let (title, url) = (self.tab().title.clone(), self.tab().url.clone());
         // a strip of its own above the card: what is in the peek, and what to do with it
         let bar = Rect::new(b.x, b.y - 42.0, b.w, 34.0);
-        self.rect(bar, s.field, 9.0);
-        self.gpu.ring(bar.x * k, bar.y * k, bar.w * k, bar.h * k, 1.0, s.hairline, 9.0 * k, gpu::NO_CLIP);
+        self.panel(bar, 11.0, &design::FIELD_SHADOW, 1.0);
         let mut x = bar.x + bar.w - 4.0;
         let mut used = 0.0;
         for (text, hit) in [("Close", Hit::PeekClose), ("Keep as tab", Hit::PeekKeep)] {
             let tw = self.ui_text(text, 13.0, 500, UI_FONT, s.text).1 + 22.0;
             x -= tw;
             let r = Rect::new(x, bar.y + 4.0, tw, 26.0);
-            self.rect(r, if self.hover == hit { s.wash } else { s.hover }, 7.0);
+            self.rect(r, if self.hover == hit { design::panel_wash() } else { design::panel_hover() }, 7.0);
             self.label(text, r.x + 11.0, r.y + 5.0, 13.0, 500, s.text, tw, UI_FONT);
             self.hits.push((r, hit));
             x -= 6.0;

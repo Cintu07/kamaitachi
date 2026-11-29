@@ -6,15 +6,9 @@
 //! the window's scale at the last moment.
 
 use super::brush::Pencil;
+use super::design::{self, *};
 use super::prefs::{self, Side};
 use super::*;
-
-/// Room around the card on its three free sides.
-const GAP: f32 = 8.0;
-const RADIUS: f32 = 10.0;
-/// The address field's widest.
-const FIELD_W: f32 = 560.0;
-const ROW: f32 = 36.0;
 
 /// One line under the address field.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,7 +66,7 @@ impl App {
     pub(super) fn page_box(&self) -> Rect {
         let p = prefs::get();
         let (w, h) = (self.w as f32 / self.scale, self.h as f32 / self.scale);
-        let g = if p.card { GAP } else { 0.0 };
+        let g = if p.card { CARD_GAP } else { 0.0 };
         let cw = self.column_w();
         let x = if p.side == Side::Left && cw > 0.0 { cw } else { g };
         let right = if p.side == Side::Right && cw > 0.0 { w - cw } else { w - g };
@@ -105,7 +99,7 @@ impl App {
     }
 
     fn row_h(&self) -> f32 {
-        if prefs::get().roomy { 38.0 } else { 32.0 }
+        if prefs::get().roomy { ROW_ROOMY } else { ROW }
     }
 
     // ---- the card ----
@@ -114,6 +108,9 @@ impl App {
     /// afterwards, over whatever the page drew there.
     pub(super) fn draw_card(&mut self, bg: Rgba) {
         let b = self.page_box();
+        if prefs::get().card {
+            self.card_shadow(b);
+        }
         self.rect(b, bg, 0.0);
     }
 
@@ -125,7 +122,7 @@ impl App {
             return;
         }
         let (b, k, s) = (self.page_box(), self.scale, sk());
-        let r = RADIUS;
+        let r = CARD_RADIUS;
         let (x0, y0, x1, y1) = (b.x * k, b.y * k, (b.x + b.w) * k, (b.y + b.h) * k);
         let rk = r * k;
         let corners = [[x0, y0, x0 + rk, y0 + rk], [x1 - rk, y0, x1, y0 + rk], [x0, y1 - rk, x0 + rk, y1], [x1 - rk, y1 - rk, x1, y1]];
@@ -148,7 +145,7 @@ impl App {
         }
         let part = if t.dl.is_some() || t.full.is_some() { 0.72 } else { 0.3 };
         let b = self.page_box();
-        let r = if prefs::get().card { RADIUS } else { 0.0 };
+        let r = if prefs::get().card { CARD_RADIUS } else { 0.0 };
         self.rect(Rect::new(b.x + r, b.y, (b.w - 2.0 * r) * part, 2.0), sk().accent, 1.0);
     }
 
@@ -187,9 +184,11 @@ impl App {
         if !self.column_out() {
             return;
         }
-        let (p, s, col, k) = (prefs::get(), sk(), self.column_box(), self.scale);
+        let (p, s, col) = (prefs::get(), sk(), self.column_box());
         let (x0, w, h) = (col.x, col.w, col.h);
         let hover = self.hover;
+        // the frame with no glass in it, for working out ink part of the way to the text
+        let ground = [s.frame[0], s.frame[1], s.frame[2], 255];
         if p.autohide {
             // out over the page: solid, with a shadow on its open side
             let edge = if p.side == Side::Left { col.x + col.w } else { col.x - 8.0 };
@@ -197,8 +196,7 @@ impl App {
                 let a = 22 - n as u8 * 3;
                 self.rect(Rect::new(edge + if p.side == Side::Left { n as f32 } else { 7.0 - n as f32 }, 0.0, 1.0, h), [0, 0, 0, a], 0.0);
             }
-            let f = s.frame;
-            self.rect(col, [f[0], f[1], f[2], 255], 0.0);
+            self.rect(col, ground, 0.0);
         }
         if p.veins && s.frame[3] == 255 {
             self.draw_veins(col);
@@ -207,21 +205,19 @@ impl App {
             let edge = if p.side == Side::Left { x0 + w - 1.0 } else { x0 };
             self.rect(Rect::new(edge, 0.0, 1.0, h), s.hairline, 0.0);
         }
-        // back, forward, reload
+        // back, forward and reload, in the band at the top
         let (can_back, can_fwd) = self.can_go();
         let loading = self.tab().loading;
-        for (i, (hit, on, glyph)) in [(Hit::Back, can_back, '\u{E72B}'), (Hit::Fwd, can_fwd, '\u{E72A}'), (Hit::Reload, true, if loading { '\u{E711}' } else { '\u{E72C}' })].into_iter().enumerate() {
-            let r = Rect::new(x0 + 10.0 + i as f32 * 30.0, 9.0, 28.0, 28.0);
-            if hover == hit && on {
-                self.rect(r, s.hover, 7.0);
-            }
-            self.icon(glyph, r.x + 14.0, r.y + 14.0, 13.0, if on { s.muted } else { s.faint });
-            self.hits.push((r, hit));
+        let doors = [(Hit::Back, can_back, '\u{E72B}'), (Hit::Fwd, can_fwd, '\u{E72A}'), (Hit::Reload, true, if loading { '\u{E711}' } else { '\u{E72C}' })];
+        for (i, (hit, on, glyph)) in doors.into_iter().enumerate() {
+            let r = Rect::new(x0 + PAD + i as f32 * (DOOR + DOOR_GAP), (STRIP - DOOR) / 2.0, DOOR, DOOR);
+            self.door(r, hit, glyph, on);
         }
-        let mut y = 44.0;
+        let mut y = STRIP;
         if p.address {
-            let r = Rect::new(x0 + 10.0, y, w - 20.0, 32.0);
-            self.rect(r, if hover == Hit::Addr && !self.addr_focused { s.wash } else { s.hover }, 9.0);
+            let r = Rect::new(x0 + PAD, y, w - 2.0 * PAD, 32.0);
+            let over = hover == Hit::Addr && !self.addr_focused;
+            self.rect(r, if over { design::wash() } else { design::hover() }, ROW_RADIUS);
             if !self.addr_focused {
                 self.hits.push((r, Hit::Addr));
             }
@@ -232,87 +228,87 @@ impl App {
             let cw = self.ui_text(chip, 11.0, 600, UI_FONT, s.muted).1 + 14.0;
             let ours = url.starts_with("https://kamaitachi.local/");
             let on_page = url != START && !url.is_empty();
-            let room = r.w - 20.0 - if on_page && !ours { cw + 30.0 } else { 0.0 };
+            let room = r.w - 22.0 - if on_page && !ours { cw + 30.0 } else { 0.0 };
+            let ty = r.y + (r.h - 13.0 * 1.33) / 2.0;
             if ours {
                 let title = self.tab().title.clone();
-                self.label(&title, r.x + 11.0, r.y + 8.0, 13.0, 500, s.text, room, UI_FONT);
+                self.label(&title, r.x + 11.0, ty, 13.0, 500, s.text, room, UI_FONT);
             } else if on_page {
                 let rest = url.trim_start_matches("https://");
                 let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
                 let host = host.trim_start_matches("www.").to_string();
                 let path = if path == "/" { String::new() } else { path.to_string() };
-                let hw = self.label(&host, r.x + 11.0, r.y + 8.0, 13.0, 500, s.text, room, UI_FONT);
-                self.label(&path, r.x + 11.0 + hw, r.y + 8.0, 13.0, 400, s.muted, (room - hw).max(0.0), UI_FONT);
-                if !ours {
-                    let marked = places::marked(&url);
-                    let star = Rect::new(r.x + r.w - cw - 30.0, r.y + 6.0, 20.0, 20.0);
-                    if marked || hover == Hit::Addr || hover == Hit::Star {
-                        let col = if marked { s.gold } else if hover == Hit::Star { s.text } else { s.faint };
-                        self.icon(if marked { '\u{E735}' } else { '\u{E734}' }, star.x + 10.0, star.y + 10.0, 11.0, col);
-                    }
-                    self.hits.push((star, Hit::Star));
-                    let c = Rect::new(r.x + r.w - cw - 5.0, r.y + 6.0, cw, 20.0);
-                    self.rect(c, if hover == Hit::Engine { s.wash } else { s.field }, 6.0);
-                    self.label(chip, c.x + 7.0, c.y + 3.0, 11.0, 600, if full { s.accent } else { s.muted }, cw, UI_FONT);
-                    self.hits.push((c, Hit::Engine));
+                let hw = self.label(&host, r.x + 11.0, ty, 13.0, 500, s.text, room, UI_FONT);
+                self.label(&path, r.x + 11.0 + hw, ty, 13.0, 400, s.muted, (room - hw).max(0.0), UI_FONT);
+                let marked = places::marked(&url);
+                let star = Rect::new(r.x + r.w - cw - 30.0, r.y + 6.0, 20.0, 20.0);
+                if marked || hover == Hit::Addr || hover == Hit::Star {
+                    let c = if marked { s.gold } else if hover == Hit::Star { s.text } else { s.faint };
+                    self.icon(if marked { '\u{E735}' } else { '\u{E734}' }, star.x + 10.0, star.y + 10.0, 11.0, c);
                 }
+                self.hits.push((star, Hit::Star));
+                let c = Rect::new(r.x + r.w - cw - 6.0, r.y + 6.0, cw, 20.0);
+                self.rect(c, if hover == Hit::Engine { design::wash() } else { design::tile() }, 6.0);
+                self.label(chip, c.x + 7.0, c.y + 3.0, 11.0, 600, if full { s.accent } else { s.muted }, cw, UI_FONT);
+                self.hits.push((c, Hit::Engine));
             } else {
                 self.icon('\u{E721}', r.x + 18.0, r.y + 16.0, 11.0, s.faint);
-                self.label("Search or type an address", r.x + 31.0, r.y + 8.0, 13.0, 400, s.faint, room - 20.0, UI_FONT);
+                self.label("Search or type an address", r.x + 31.0, ty, 13.0, 400, s.faint, room - 20.0, UI_FONT);
             }
-            y += 44.0;
-        } else {
-            y += 4.0;
+            y += 32.0 + 12.0;
         }
         // the tabs, then a row for a new one
         let rh = self.row_h();
-        let size = if p.roomy { 14.0 } else { 13.0 };
-        let top = y;
+        let stride = rh + ROW_GAP;
+        let size = if p.roomy { TITLE_ROOMY } else { TITLE };
         let bottom = h - 46.0;
         let ctrl = self.ctrl_held && p.tab_numbers;
         let pins: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].pinned && self.shown(i)).collect();
         let rows: Vec<usize> = (0..self.tabs.len()).filter(|&i| !self.tabs[i].pinned && self.shown(i)).collect();
-        // pinned tabs: squares in rows across the top, a letter each
-        let mut top = top;
+        // pinned tabs: tiles across the top, as many to a line as fit at 44 wide, at most four
+        let mut top = y;
         if !pins.is_empty() {
-            let (size, gap) = (38.0, 6.0);
-            let per = ((w - 16.0 + gap) / (size + gap)).floor().max(1.0) as usize;
-            for (k, &i) in pins.iter().enumerate() {
-                let r = Rect::new(x0 + 8.0 + (k % per) as f32 * (size + gap), top + (k / per) as f32 * (size + gap), size, size);
+            let room = w - 2.0 * PAD;
+            let per = (((room + TILE_GAP) / (44.0 + TILE_GAP)).floor() as usize).clamp(1, 4).min(pins.len().max(1));
+            let tw = (room - TILE_GAP * (per - 1) as f32) / per as f32;
+            for (n, &i) in pins.iter().enumerate() {
+                let mut r = Rect::new(x0 + PAD + (n % per) as f32 * (tw + TILE_GAP), top + (n / per) as f32 * (TILE + TILE_GAP), tw, TILE);
+                self.hits.push((r, Hit::Tab(i)));
+                r = design::give(r, self.give_of(Hit::Tab(i)));
                 let cur = i == self.cur;
-                self.rect(r, if cur { s.field } else if hover == Hit::Tab(i) { s.wash } else { s.hover }, 9.0);
-                if cur {
-                    self.gpu.ring(r.x * self.scale, r.y * self.scale, r.w * self.scale, r.h * self.scale, 1.0, s.hairline, 9.0 * self.scale, gpu::NO_CLIP);
+                self.rect(r, if cur { design::tile_live() } else { design::tile() }, ROW_RADIUS);
+                if hover == Hit::Tab(i) && !cur {
+                    self.rect(r, design::hover(), ROW_RADIUS);
                 }
                 let t = &self.tabs[i];
                 let full = t.full.is_some();
                 let (mark, c) = if ctrl && i < 9 { ((i + 1).to_string(), s.accent) } else { (Self::letter(t), if full { s.accent } else if cur { s.text } else { s.muted }) };
-                let mw = self.ui_text(&mark, 14.0, 600, UI_FONT, c).1;
-                self.label(&mark, r.x + (size - mw) / 2.0, r.y + 9.5, 14.0, 600, c, size, UI_FONT);
-                self.hits.push((r, Hit::Tab(i)));
+                let mw = self.ui_text(&mark, 13.0, 600, UI_FONT, c).1;
+                self.label(&mark, r.x + (r.w - mw) / 2.0, r.y + (r.h - 13.0 * 1.33) / 2.0, 13.0, 600, c, r.w, UI_FONT);
             }
-            top += pins.len().div_ceil(per) as f32 * (size + gap) + 6.0;
+            top += pins.len().div_ceil(per) as f32 * (TILE + TILE_GAP) + 4.0;
         }
         let n = rows.len();
-        let fits = ((bottom - top) / rh).floor().max(1.0) as usize;
+        let fits = ((bottom - top) / stride).floor().max(1.0) as usize;
         self.col_scroll = self.col_scroll.min(n.saturating_sub(fits.saturating_sub(1)));
-        // rows stack by their height, which grows from nothing for a tab just opened;
-        // a tab just closed leaves a ghost that folds away where it was
+        // rows stack by their height, which springs open for a tab just opened; a tab
+        // just closed leaves a ghost that folds away where it was
         let mut ry = top;
-        let ghosts: Vec<(String, String, u64, f32)> = self.motion.ghosts.iter().map(|g| (g.title.clone(), g.letter.clone(), g.after, 1.0 - motion::part(Some(g.at), motion::CLOSE_MS))).collect();
+        let ghosts: Vec<(String, String, u64, f32)> = self.motion.ghosts.iter().map(|g| (g.title.clone(), g.letter.clone(), g.after, motion::Motion::left(g.at))).collect();
         let draw_ghosts = |app: &mut App, after: u64, ry: &mut f32| {
             for (title, letter, _, left) in ghosts.iter().filter(|g| g.2 == after) {
-                let h = rh * left;
-                if *ry + h > bottom {
+                let hh = stride * left;
+                if *ry + hh > bottom {
                     continue;
                 }
-                let r = Rect::new(x0 + 8.0, *ry, w - 16.0, (h - 2.0).max(0.0));
                 if *left > 0.35 {
                     let a = (*left - 0.35) / 0.65;
-                    app.label(letter, r.x + 13.0, r.y + (r.h - 14.0) / 2.0, 10.5, 600, motion::fade(s.muted, a), 18.0, UI_FONT);
-                    app.label(title, r.x + 34.0, r.y + (r.h - size * 1.33) / 2.0, size, 400, motion::fade(s.muted, a), r.w - 40.0, UI_FONT);
+                    let r = Rect::new(x0 + PAD, *ry, w - 2.0 * PAD, (hh - ROW_GAP).max(0.0));
+                    app.label(letter, r.x + LEAD + 3.5, r.y + (r.h - 9.5 * 1.33) / 2.0, 9.5, 600, motion::fade(s.muted, a), MARK, UI_FONT);
+                    let tx = r.x + LEAD + MARK + SPACING;
+                    app.label(title, tx, r.y + (r.h - size * 1.33) / 2.0, size, 400, motion::fade(s.muted, a), r.w - (tx - r.x) - CLOSE_SLOT - TRAIL - SPACING, UI_FONT);
                 }
-                *ry += h;
+                *ry += hh;
             }
         };
         if self.col_scroll == 0 {
@@ -320,95 +316,118 @@ impl App {
         }
         for &i in rows.iter().skip(self.col_scroll) {
             let grown = self.motion.grown(self.tabs[i].id);
-            let row_h = rh * grown;
-            if ry + row_h > bottom {
+            let row_s = stride * grown.min(1.0);
+            if ry + row_s > bottom {
                 break;
             }
-            let r = Rect::new(x0 + 8.0, ry, w - 16.0, (row_h - 2.0).max(0.0));
             let id = self.tabs[i].id;
-            ry += row_h;
-            // what fades in with the row as it grows
+            let full_r = Rect::new(x0 + PAD, ry, w - 2.0 * PAD, (row_s - ROW_GAP).max(0.0));
+            ry += row_s;
+            self.hits.push((full_r, Hit::Tab(i)));
+            let give = self.give_of(Hit::Tab(i));
+            let r = design::give(full_r, give);
+            // what fades in with the row as it opens
             let fa = ((grown - 0.4) / 0.6).clamp(0.0, 1.0);
             let cur = i == self.cur;
             let over = hover == Hit::Tab(i) || hover == Hit::Close(i) || hover == Hit::Mute(i);
             if cur {
-                self.rect(r, motion::fade(s.wash, grown), 8.0);
+                self.rect(r, motion::fade(design::wash(), grown.min(1.0)), ROW_RADIUS);
             } else if over {
-                self.rect(r, s.hover, 8.0);
+                self.rect(r, design::hover(), ROW_RADIUS);
             }
             if p.read_fill
-                && let Some(part) = self.read_part(i).filter(|f| *f > 0.02)
+                && cur
+                && let Some(part) = self.read_part(i).filter(|f| r.w * f >= 2.0 * ROW_RADIUS)
             {
-                // a grey wash, darker the further down the page you are
-                let a = if s.light { 14 } else { 18 };
-                self.rect(Rect::new(r.x, r.y, r.w * part, r.h), [s.text[0], s.text[1], s.text[2], a], 8.0);
+                // the tab you are on fills as far down its page as you have read; on the
+                // others it read as a second tab picked
+                self.rect(Rect::new(r.x, r.y, r.w * part, r.h), design::tile(), ROW_RADIUS);
             }
             if fa > 0.0 {
                 let t = &self.tabs[i];
                 let (asleep, full, muted) = (t.asleep || (t.page.is_none() && t.dl.is_none() && !t.full_mode && t.url != START), t.full.is_some(), t.muted);
                 let title = t.title.clone();
                 let letter = Self::letter(t);
-                let sq = Rect::new(r.x + 8.0, r.y + (r.h - 18.0) / 2.0, 18.0, 18.0);
-                self.rect(sq, motion::fade(if cur { s.field } else { s.hover }, fa), 5.0);
-                self.gpu.ring(sq.x * k, sq.y * k, sq.w * k, sq.h * k, 1.0, motion::fade(s.hairline, fa), 5.0 * k, gpu::NO_CLIP);
-                let (mark, mark_c) = if ctrl && i < 9 { ((i + 1).to_string(), s.accent) } else { (letter, if full { s.accent } else { s.muted }) };
-                let mw = self.ui_text(&mark, 10.5, 600, UI_FONT, mark_c).1;
-                self.label(&mark, sq.x + (18.0 - mw) / 2.0, sq.y + 2.5, 10.5, 600, motion::fade(mark_c, fa), 18.0, UI_FONT);
+                let sq = Rect::new(r.x + LEAD, r.y + (r.h - MARK) / 2.0, MARK, MARK);
+                self.rect(sq, motion::fade(if cur { s.field } else { design::tile_live() }, fa), 4.0);
+                let (mark, mark_c) = if ctrl && i < 9 { ((i + 1).to_string(), s.accent) } else { (letter, if full { s.accent } else if cur { s.text } else { s.muted }) };
+                let mw = self.ui_text(&mark, 9.5, 600, UI_FONT, mark_c).1;
+                self.label(&mark, sq.x + (MARK - mw) / 2.0, sq.y + (MARK - 9.5 * 1.33) / 2.0, 9.5, 600, motion::fade(mark_c, fa), MARK, UI_FONT);
+                // the ink: full on the tab you are on, most of the way under the pointer,
+                // grey otherwise, and fainter for a tab whose page is asleep
                 let dim = asleep && p.dim_sleeping && !cur;
-                let color = if cur || p.contrast { s.text } else if dim { s.faint } else { s.muted };
-                let end = if cur || over { 26.0 } else { 6.0 } + if muted { 20.0 } else { 0.0 };
-                self.label(&title, r.x + 34.0, r.y + (r.h - size * 1.33) / 2.0, size, if cur { 500 } else { 400 }, motion::fade(color, fa), r.w - 34.0 - end, UI_FONT);
+                let color = if cur || p.contrast {
+                    s.text
+                } else if over {
+                    design::mix(ground, s.text, 0.7)
+                } else if dim {
+                    s.faint
+                } else {
+                    s.muted
+                };
+                let tx = r.x + LEAD + MARK + SPACING;
+                let end = CLOSE_SLOT + TRAIL + SPACING + if muted { 18.0 } else { 0.0 };
+                self.label(&title, tx, r.y + (r.h - size * give * 1.33) / 2.0, size * give, 400, motion::fade(color, fa), r.x + r.w - end - tx, UI_FONT);
                 if muted {
-                    let m = Rect::new(r.x + r.w - end + 2.0, r.y + (r.h - 18.0) / 2.0, 18.0, 18.0);
-                    self.icon('\u{E74F}', m.x + 9.0, m.y + 9.0, 11.0, if hover == Hit::Mute(i) { s.text } else { s.muted });
+                    let m = Rect::new(r.x + r.w - end + SPACING - 2.0, r.y + (r.h - 18.0) / 2.0, 18.0, 18.0);
+                    self.icon('\u{E74F}', m.x + 9.0, m.y + 9.0, 10.5, if hover == Hit::Mute(i) { s.text } else { s.muted });
                     self.hits.push((m, Hit::Mute(i)));
                 }
             }
-            self.hits.push((r, Hit::Tab(i)));
             if (cur || over) && fa >= 1.0 {
-                let c = Rect::new(r.x + r.w - 23.0, r.y + (r.h - 20.0) / 2.0, 20.0, 20.0);
+                let c = Rect::new(r.x + r.w - TRAIL - CLOSE_SLOT - 2.5, r.y + (r.h - 20.0) / 2.0, 20.0, 20.0);
                 if hover == Hit::Close(i) {
-                    self.rect(c, s.wash, 5.0);
+                    self.rect(c, design::wash(), 5.0);
                 }
-                self.icon('\u{E711}', c.x + 10.0, c.y + 10.0, 9.5, s.muted);
+                self.icon('\u{E711}', c.x + 10.0, c.y + 10.0, 9.0, if hover == Hit::Close(i) { s.text } else { s.muted });
                 self.hits.push((c, Hit::Close(i)));
             }
             draw_ghosts(self, id, &mut ry);
         }
-        let ny = ry;
-        if ny + rh <= bottom + rh {
-            let r = Rect::new(x0 + 8.0, ny.min(bottom), w - 16.0, rh - 2.0);
-            if hover == Hit::NewTab {
-                self.rect(r, s.hover, 8.0);
+        if ry < bottom + stride {
+            let full_r = Rect::new(x0 + PAD, ry.min(bottom), w - 2.0 * PAD, rh);
+            self.hits.push((full_r, Hit::NewTab));
+            let give = self.give_of(Hit::NewTab);
+            let r = design::give(full_r, give);
+            let over = hover == Hit::NewTab;
+            if over {
+                self.rect(r, design::hover(), ROW_RADIUS);
             }
-            self.icon('\u{E710}', r.x + 17.0, r.y + r.h / 2.0, 10.0, s.muted);
-            self.label("New tab", r.x + 34.0, r.y + (r.h - size * 1.33) / 2.0, size, 400, s.muted, r.w - 40.0, UI_FONT);
-            self.hits.push((r, Hit::NewTab));
+            let c = if over { design::mix(ground, s.text, 0.7) } else { s.muted };
+            self.icon('\u{E710}', r.x + LEAD + MARK / 2.0, r.y + r.h / 2.0, 10.0, c);
+            let tx = r.x + LEAD + MARK + SPACING;
+            self.label("New tab", tx, r.y + (r.h - size * give * 1.33) / 2.0, size * give, 400, c, r.w - (tx - r.x), UI_FONT);
         }
-        // the foot: settings, then what this all costs
-        let fy = h - 40.0;
-        let gear = Rect::new(x0 + 10.0, fy, 28.0, 28.0);
-        if hover == Hit::Settings {
-            self.rect(gear, s.hover, 7.0);
+        // the foot: settings, bookmarks, history and downloads, then what this all costs
+        let fy = h - 39.0;
+        let foot = [(Hit::Settings, '\u{E713}'), (Hit::Page("bookmarks"), '\u{E728}'), (Hit::Page("history"), '\u{E81C}'), (Hit::Page("downloads"), '\u{E896}')];
+        for (n, (hit, glyph)) in foot.into_iter().enumerate() {
+            let r = Rect::new(x0 + PAD + n as f32 * (DOOR + DOOR_GAP), fy, DOOR, DOOR);
+            self.door(r, hit, glyph, true);
         }
-        self.icon('\u{E713}', gear.x + 14.0, gear.y + 14.0, 13.0, s.muted);
-        self.hits.push((gear, Hit::Settings));
-        for (k, (glyph, hit)) in [('\u{E728}', Hit::Page("bookmarks")), ('\u{E81C}', Hit::Page("history")), ('\u{E896}', Hit::Page("downloads"))].into_iter().enumerate() {
-            let r = Rect::new(gear.x + 30.0 * (k + 1) as f32, fy, 28.0, 28.0);
-            if hover == hit {
-                self.rect(r, s.hover, 7.0);
-            }
-            self.icon(glyph, r.x + 14.0, r.y + 14.0, 13.0, s.muted);
-            self.hits.push((r, hit));
-        }
-        let mut foot = format!("{:.1} MB", private_mb() + self.full_mb);
+        let mut cost = format!("{:.1} MB", private_mb() + self.full_mb);
         if self.tab().blocked > 0 {
-            foot.push_str(&format!("  ·  {} blocked", self.tab().blocked));
+            cost.push_str(&format!("  ·  {} blocked", self.tab().blocked));
         }
-        self.label(&foot, x0 + 134.0, fy + 6.0, 12.0, 400, s.muted, w - 144.0, UI_FONT);
+        let fx = x0 + PAD + 4.0 * (DOOR + DOOR_GAP) + 4.0;
+        self.label(&cost, fx, fy + (DOOR - 12.0 * 1.33) / 2.0, 12.0, 400, s.muted, x0 + w - PAD - fx, UI_FONT);
         if p.meander {
             self.meander(x0 + 12.0, h - 9.0, w - 24.0, s.gold);
         }
+    }
+
+    /// One of the small square buttons in the column: its shade under the pointer, a
+    /// little give under a press, and its glyph, grey when there is nothing to do.
+    fn door(&mut self, r: Rect, hit: Hit, glyph: char, on: bool) {
+        let s = sk();
+        self.hits.push((r, hit));
+        let r = design::give(r, self.give_of(hit));
+        let over = self.hover == hit && on;
+        if over {
+            self.rect(r, design::hover(), DOOR_RADIUS);
+        }
+        let c = if !on { s.faint } else if over { s.text } else { s.muted };
+        self.icon(glyph, r.x + r.w / 2.0, r.y + r.h / 2.0, 12.5, c);
     }
 
     fn can_go(&self) -> (bool, bool) {
@@ -473,7 +492,7 @@ impl App {
             let k = self.scale;
             let fit = (b.w * k / iw as f32).max(b.h * k / ih as f32);
             let (dw, dh) = (iw as f32 * fit, ih as f32 * fit);
-            let r = if prefs::get().card { RADIUS * k } else { 0.0 };
+            let r = if prefs::get().card { CARD_RADIUS * k } else { 0.0 };
             self.gpu.draw_image(&img, b.x * k + (b.w * k - dw) / 2.0, b.y * k + (b.h * k - dh) / 2.0, dw, dh, 1.0, r, [b.x * k, b.y * k, (b.x + b.w) * k, (b.y + b.h) * k]);
         }
         let mid = b.x + b.w / 2.0;
@@ -491,13 +510,13 @@ impl App {
         self.label(hello, mid - hw / 2.0, r.y - size * 1.9, size, 400, s.text, hw + 4.0, text::SERIF);
         // the box you type in; the field comes up in exactly its place
         if !self.addr_focused {
-            let k = self.scale;
             let over = self.hover == Hit::Addr;
-            self.rect(Rect::new(r.x - 1.0, r.y + 2.0, r.w + 2.0, r.h), [0, 0, 0, if s.light { 12 } else { 40 }], 13.0);
-            self.rect(r, s.field, 12.0);
-            self.gpu.ring(r.x * k, r.y * k, r.w * k, r.h * k, 1.0, if over { s.faint } else { s.hairline }, 12.0 * k, gpu::NO_CLIP);
-            self.icon('\u{E721}', r.x + 24.0, r.y + 27.0, 14.0, s.muted);
-            self.label("Search or type an address", r.x + 46.0, r.y + 15.0, 17.0, 400, s.faint, r.w - 62.0, UI_FONT);
+            self.panel(r, PANEL_RADIUS, &FIELD_SHADOW, 1.0);
+            if over {
+                self.outline(r, PANEL_RADIUS, s.faint);
+            }
+            self.icon('\u{E721}', r.x + FIELD_PAD + 2.0, r.y + FIELD_H / 2.0, 13.0, s.muted);
+            self.label("Search or type an address", r.x + FIELD_INSET, r.y + (FIELD_H - FIELD_TEXT * 1.33) / 2.0, FIELD_TEXT, 400, s.faint, r.w - FIELD_INSET - FIELD_PAD, UI_FONT);
             self.hits.push((r, Hit::Addr));
         }
         let line = format!("{:.1} MB in use", private_mb() + self.full_mb);
@@ -532,7 +551,7 @@ impl App {
         let b = self.page_box();
         let w = (b.w - 48.0).min(FIELD_W);
         let y = if self.tab().url == START { self.start_top() + 70.0 } else { b.y + (b.h * 0.16).max(40.0) };
-        Rect::new(b.x + (b.w - w) / 2.0, y, w, 54.0 + if rows > 0 { rows as f32 * ROW + 12.0 } else { 0.0 })
+        Rect::new(b.x + (b.w - w) / 2.0, y, w, FIELD_H + if rows > 0 { LIST_GAP + rows as f32 * OFFER + 2.0 * LIST_PAD } else { 0.0 })
     }
 
     /// Where the search box's area starts on a new tab: a little above the middle.
@@ -554,44 +573,46 @@ impl App {
             self.rect(b, [f[0], f[1], f[2], (120.0 * t) as u8], 0.0);
         }
         let list = self.suggestions();
-        let mut r = self.field_box(list.len());
+        let whole = self.field_box(list.len());
+        let mut r = Rect::new(whole.x, whole.y, whole.w, FIELD_H);
         // it rises the last few pixels into place
         if self.tab().url != START {
             r.y += (1.0 - t) * 10.0;
         }
-        let k = self.scale;
-        self.rect(Rect::new(r.x - 2.0, r.y + 4.0, r.w + 4.0, r.h + 2.0), [0, 0, 0, if s.light { 22 } else { 60 }], 14.0);
-        self.rect(r, s.field, 12.0);
-        self.gpu.ring(r.x * k, r.y * k, r.w * k, r.h * k, 1.0, s.hairline, 12.0 * k, gpu::NO_CLIP);
-        let input = Rect::new(r.x, r.y, r.w, 54.0);
-        self.hits.push((r, Hit::Panel));
-        self.hits.push((input, Hit::Addr));
-        self.icon('\u{E721}', r.x + 24.0, r.y + 27.0, 14.0, s.muted);
-        let (shown, caret, marked) = self.addr_view(r.w - 62.0);
-        let tx = r.x + 46.0;
+        self.panel(r, PANEL_RADIUS, &FIELD_SHADOW, 1.0);
+        self.hits.push((whole, Hit::Panel));
+        self.hits.push((r, Hit::Addr));
+        self.icon('\u{E721}', r.x + FIELD_PAD + 2.0, r.y + FIELD_H / 2.0, 13.0, s.muted);
+        let (shown, caret, marked) = self.addr_view(r.w - FIELD_INSET - FIELD_PAD);
+        let tx = r.x + FIELD_INSET;
+        let (ty, th) = (r.y + (FIELD_H - 22.0) / 2.0, 22.0);
         if let Some((a, z)) = marked {
             let ac = s.accent;
-            self.rect(Rect::new(tx + a, r.y + 15.0, z - a, 25.0), [ac[0], ac[1], ac[2], 60], 3.0);
+            self.rect(Rect::new(tx + a, ty, z - a, th), [ac[0], ac[1], ac[2], 60], 3.0);
         }
+        let text_y = r.y + (FIELD_H - FIELD_TEXT * 1.33) / 2.0;
         if shown.is_empty() {
-            self.label("Search or type an address", tx, r.y + 15.0, 17.0, 400, s.faint, r.w - 62.0, UI_FONT);
+            self.label("Search or type an address", tx, text_y, FIELD_TEXT, 400, s.faint, r.w - FIELD_INSET - FIELD_PAD, UI_FONT);
         } else {
-            self.label(&shown, tx, r.y + 15.0, 17.0, 400, s.text, r.w - 62.0, UI_FONT);
+            self.label(&shown, tx, text_y, FIELD_TEXT, 400, s.text, r.w - FIELD_INSET - FIELD_PAD, UI_FONT);
         }
         if marked.is_none() {
-            self.rect(Rect::new(tx + caret, r.y + 15.0, 1.6, 25.0), s.ink, 0.8);
+            self.rect(Rect::new(tx + caret, ty + 1.0, 1.5, th - 2.0), s.ink, 0.75);
         }
         if list.is_empty() {
             return;
         }
-        self.rect(Rect::new(r.x + 14.0, r.y + 54.0, r.w - 28.0, 1.0), s.hairline, 0.0);
+        // the list fades up a moment after the field
+        let lt = motion::part(self.motion.panel.map(|a| a + std::time::Duration::from_millis(30)), QUICK_MS);
+        let lr = Rect::new(r.x, r.y + FIELD_H + LIST_GAP + (1.0 - lt) * 6.0, r.w, list.len() as f32 * OFFER + 2.0 * LIST_PAD);
+        self.panel(lr, PANEL_RADIUS, &LIST_SHADOW, lt);
         let engine = prefs::SEARCH[prefs::get().search].0;
         for (i, sug) in list.iter().enumerate() {
-            let rr = Rect::new(r.x + 6.0, r.y + 60.0 + i as f32 * ROW, r.w - 12.0, ROW - 2.0);
+            let rr = Rect::new(lr.x + LIST_PAD, lr.y + LIST_PAD + i as f32 * OFFER, lr.w - 2.0 * LIST_PAD, OFFER);
             if i == self.addr_pick {
-                self.rect(rr, s.wash, 8.0);
+                self.rect(rr, design::panel_wash(), ROW_RADIUS);
             } else if self.hover == Hit::Suggest(i) {
-                self.rect(rr, s.hover, 8.0);
+                self.rect(rr, design::panel_hover(), ROW_RADIUS);
             }
             self.hits.push((rr, Hit::Suggest(i)));
             let (glyph, text, side) = match sug {
@@ -603,10 +624,11 @@ impl App {
                 Suggest::Tab(t) => ('\u{E8A5}', self.tabs[*t].title.clone(), "Switch to tab".to_string()),
                 Suggest::Place(u, t, m) => (if *m { '\u{E735}' } else { '\u{E81C}' }, if t.is_empty() { u.trim_start_matches("https://").to_string() } else { t.clone() }, u.trim_start_matches("https://").split('/').next().unwrap_or("").trim_start_matches("www.").to_string()),
             };
-            self.icon(glyph, rr.x + 18.0, rr.y + rr.h / 2.0, 12.0, s.muted);
-            let sw = self.ui_text(&side, 12.0, 400, UI_FONT, s.faint).1;
-            self.label(&text, rr.x + 40.0, rr.y + 8.0, 14.0, 400, s.text, rr.w - 60.0 - sw, UI_FONT);
-            self.label(&side, rr.x + rr.w - 12.0 - sw, rr.y + 10.0, 12.0, 400, s.faint, sw + 2.0, UI_FONT);
+            let ink = motion::fade(s.text, lt);
+            self.icon(glyph, rr.x + 12.0 + 7.0, rr.y + rr.h / 2.0, 12.0, motion::fade(s.muted, lt));
+            let sw = self.ui_text(&side, 11.5, 400, UI_FONT, s.faint).1;
+            self.label(&text, rr.x + 38.0, rr.y + (OFFER - OFFER_TEXT * 1.33) / 2.0, OFFER_TEXT, 400, ink, rr.w - 50.0 - sw - 12.0, UI_FONT);
+            self.label(&side, rr.x + rr.w - 12.0 - sw, rr.y + (OFFER - 11.5 * 1.33) / 2.0, 11.5, 400, motion::fade(s.muted, lt), sw + 2.0, UI_FONT);
         }
     }
 
@@ -639,15 +661,13 @@ impl App {
 
     pub(super) fn draw_notes(&mut self) {
         let (b, s) = (self.page_box(), sk());
-        let k = self.scale;
         if let Some((msg, at)) = self.toast.clone() {
             let mw = self.ui_text(&msg, 13.0, 400, UI_FONT, s.text).1;
-            let up = motion::part(Some(at), motion::NOTE_MS);
+            let up = SETTLE.part(Some(at));
+            let fade = motion::part(Some(at), motion::NOTE_MS);
             let r = Rect::new(b.x + (b.w - mw - 32.0) / 2.0, b.y + b.h - 54.0 + (1.0 - up) * 14.0, mw + 32.0, 34.0);
-            self.rect(Rect::new(r.x, r.y + 2.0, r.w, r.h), [0, 0, 0, 24], 10.0);
-            self.rect(r, s.field, 10.0);
-            self.gpu.ring(r.x * k, r.y * k, r.w * k, r.h * k, 1.0, s.hairline, 10.0 * k, gpu::NO_CLIP);
-            self.label(&msg, r.x + 16.0, r.y + 8.5, 13.0, 400, s.text, mw + 4.0, UI_FONT);
+            self.panel(r, 11.0, &LIST_SHADOW, fade);
+            self.label(&msg, r.x + 16.0, r.y + (34.0 - 13.0 * 1.33) / 2.0, 13.0, 400, motion::fade(s.text, fade), mw + 4.0, UI_FONT);
         }
         if let Some(l) = self.hover_link.clone().filter(|l| !l.starts_with(layout::PRESS)) {
             let t = l.trim_start_matches("https://").to_string();
@@ -655,8 +675,8 @@ impl App {
             let bw = (lw + 20.0).min(b.w * 0.6);
             let r = Rect::new(b.x + 6.0, b.y + b.h - 30.0, bw, 24.0);
             self.rect(r, s.field, 7.0);
-            self.gpu.ring(r.x * k, r.y * k, r.w * k, r.h * k, 1.0, s.hairline, 7.0 * k, gpu::NO_CLIP);
-            self.label(&t, r.x + 10.0, r.y + 5.0, 12.0, 400, s.muted, bw - 20.0, UI_FONT);
+            self.outline(r, 7.0, s.hairline);
+            self.label(&t, r.x + 10.0, r.y + (24.0 - 12.0 * 1.33) / 2.0, 12.0, 400, s.muted, bw - 20.0, UI_FONT);
         }
     }
 }

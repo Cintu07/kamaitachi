@@ -245,7 +245,7 @@ impl App {
 
     /// The address being typed, as one line of text.
     fn addr_para(&self) -> Para {
-        let font = Font { family: Arc::from(UI_FONT), size: 17.0, weight: 400, italic: false };
+        let font = Font { family: Arc::from(UI_FONT), size: super::design::FIELD_TEXT, weight: 400, italic: false };
         Field { node: 0, font, color: [0; 4], align: 1, line_h: 0.0, multiline: false, password: false }.para(&self.edit.text(), [0; 4])
     }
 
@@ -276,7 +276,7 @@ impl App {
     /// The character of the address under the mouse.
     pub(super) fn addr_char(&mut self, x: f32) -> usize {
         let Some(r) = self.hits.iter().find(|h| h.1 == Hit::Addr).map(|h| h.0) else { return 0 };
-        let (inset, spare) = (46.0, 62.0);
+        let (inset, spare) = (super::design::FIELD_INSET, super::design::FIELD_INSET + super::design::FIELD_PAD);
         let start = self.addr_start(r.w - spare);
         let p = self.addr_para();
         let x0 = self.dw.caret(&p, 1.0e5, start).x;

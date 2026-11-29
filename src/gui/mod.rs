@@ -10,6 +10,7 @@ mod find;
 mod menu;
 mod motion;
 mod colour;
+mod design;
 mod pick;
 mod places;
 mod prefs;
@@ -222,6 +223,8 @@ struct App {
     h: u32,
     mouse: (f32, f32),
     hover: Hit,
+    /// the button the mouse is held down on, which gives a little under it
+    pressed: Option<Hit>,
     hover_link: Option<String>,
     hits: Vec<(Rect, Hit)>,
     /// the address being typed
@@ -382,6 +385,7 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             h: 0,
             mouse: (0.0, 0.0),
             hover: Hit::None,
+            pressed: None,
             hover_link: None,
             hits: Vec::new(),
             edit: Edit::default(),
@@ -594,6 +598,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_LBUTTONDOWN => {
+                app.pressed = Some(app.hover).filter(|h| *h != Hit::None);
                 app.click(lo(lp), hi(lp), Mods { ctrl: key_down(VK_CONTROL), shift: key_down(VK_SHIFT), alt: false });
                 LRESULT(0)
             }
@@ -604,6 +609,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_LBUTTONUP => {
+                if app.pressed.take().is_some() {
+                    app.render();
+                }
                 app.drop_field();
                 LRESULT(0)
             }

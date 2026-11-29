@@ -5,11 +5,10 @@
 
 use super::*;
 
-/// How long each kind of motion takes, in milliseconds.
-pub(super) const OPEN_MS: f32 = 180.0;
-pub(super) const CLOSE_MS: f32 = 160.0;
-pub(super) const PANEL_MS: f32 = 150.0;
-pub(super) const NOTE_MS: f32 = 180.0;
+/// How long the fades take, in milliseconds. A tab opening and closing moves on a
+/// spring instead (design::GLIDE and design::FOLD).
+pub(super) const PANEL_MS: f32 = design::QUICK_MS;
+pub(super) const NOTE_MS: f32 = design::LIGHT_MS;
 
 /// A closed tab still folding away in the column.
 pub(super) struct Ghost {
@@ -49,20 +48,25 @@ fn running(at: Instant, ms: f32) -> bool {
 impl Motion {
     /// Whether anything is still moving, so the window should keep drawing.
     pub fn busy(&self, toast: Option<Instant>) -> bool {
-        self.opened.iter().any(|(_, a)| running(*a, OPEN_MS))
-            || self.ghosts.iter().any(|g| running(g.at, CLOSE_MS))
+        self.opened.iter().any(|(_, a)| running(*a, design::GLIDE.ms()))
+            || self.ghosts.iter().any(|g| running(g.at, design::FOLD.ms()))
             || [(self.panel, PANEL_MS), (self.menu, PANEL_MS), (self.peek, PANEL_MS * 1.4), (toast, NOTE_MS)].iter().any(|(a, ms)| a.is_some_and(|a| running(a, *ms)))
     }
 
     /// Lets go of motions that have finished.
     pub fn tidy(&mut self) {
-        self.opened.retain(|(_, a)| running(*a, OPEN_MS));
-        self.ghosts.retain(|g| running(g.at, CLOSE_MS));
+        self.opened.retain(|(_, a)| running(*a, design::GLIDE.ms()));
+        self.ghosts.retain(|g| running(g.at, design::FOLD.ms()));
     }
 
-    /// How far a tab has grown in, 0 to 1.
+    /// How far a tab has grown in, 0 to 1 and a hair past as the spring lands.
     pub fn grown(&self, id: u64) -> f32 {
-        self.opened.iter().find(|(t, _)| *t == id).map_or(1.0, |(_, a)| ease(a.elapsed().as_secs_f32() * 1000.0 / OPEN_MS))
+        design::GLIDE.part(self.opened.iter().find(|(t, _)| *t == id).map(|(_, a)| *a))
+    }
+
+    /// How much of a closed tab's row is left, 1 to 0.
+    pub fn left(at: Instant) -> f32 {
+        (1.0 - design::FOLD.part(Some(at))).max(0.0)
     }
 }
 
