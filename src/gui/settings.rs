@@ -52,7 +52,7 @@ fn sections() -> Vec<(&'static str, &'static str, Vec<Row>)> {
                 row("card", "The page as a card", "A little room around the page, with rounded corners", Kind::Switch),
                 row("address", "Always show the address", "At the top of the column. Off, Ctrl+L brings it up", Kind::Switch),
                 row("loading_line", "Loading line", "A thin line along the top of a page while it loads", Kind::Switch),
-                row("read_fill", "Show how far you have read", "A tab fills with grey as you read down its page", Kind::Switch),
+                row("read_fill", "Show how far you have read", "The tab you are on fills as you read down its page", Kind::Switch),
                 row("dim_sleeping", "Dim sleeping tabs", "A tab that has let its page go fades until you go to it", Kind::Switch),
                 row("tab_numbers", "Tab numbers while Ctrl is held", "Which tab each Ctrl+1 to Ctrl+9 picks", Kind::Switch),
                 row("contrast", "High contrast text", "Tab titles in full black or white, instead of grey", Kind::Switch),
@@ -92,6 +92,47 @@ fn sections() -> Vec<(&'static str, &'static str, Vec<Row>)> {
             ],
         ),
     ]
+}
+
+/// The glyph in the small tile beside a setting, from the Windows icon font.
+fn glyph(key: &str) -> char {
+    match key {
+        "theme" => '\u{E706}',
+        "accent" | "meander" | "veins" => '\u{E790}',
+        "glass" | "tint" => '\u{E81E}',
+        "side" | "column" => '\u{E8A9}',
+        "autohide" | "contrast" => '\u{E890}',
+        "darken" | "dim_sleeping" | "sleep_after" => '\u{E708}',
+        "roomy" => '\u{E8FD}',
+        "card" => '\u{E7C3}',
+        "address" => '\u{E774}',
+        "loading_line" => '\u{E72C}',
+        "read_fill" => '\u{E8A5}',
+        "tab_numbers" => '\u{E8C1}',
+        "restore" => '\u{E7A7}',
+        "close_after" => '\u{E823}',
+        "close_goes_back" | "backspace_back" => '\u{E72B}',
+        "keep_window" => '\u{E8A7}',
+        "beside" | "clean_links" => '\u{E71B}',
+        "search" => '\u{E721}',
+        "zoom" => '\u{E71E}',
+        "smooth" => '\u{E8CB}',
+        "block_ads" => '\u{E72E}',
+        "gpc" => '\u{E8D7}',
+        "cookies" => '\u{E77B}',
+        // sections
+        "look" => '\u{E790}',
+        "tabs" => '\u{E8A9}',
+        "browsing" => '\u{E774}',
+        "privacy" => '\u{E72E}',
+        _ => '\u{E765}',
+    }
+}
+
+/// A setting's tile, its words, and its control, as one line of a card.
+fn line(key: &str, title: &str, detail: &str, control: &str) -> String {
+    let detail = if detail.is_empty() { String::new() } else { format!("<span>{}</span>", esc(detail)) };
+    format!("<div class=row><i class=g>{}</i><div class=t><b>{}</b>{detail}</div><div class=cs>{control}</div></div>", glyph(key), esc(title))
 }
 
 /// The keys, listed so the find box can find them too.
@@ -182,10 +223,11 @@ pub(super) fn html(find: &str, section: &str) -> String {
     let matches = |t: &str, d: &str| q.split_whitespace().all(|w| t.to_lowercase().contains(w) || d.to_lowercase().contains(w));
     let mut nav = String::new();
     for (id, name) in all.iter().map(|x| (x.0, x.1)).chain([("keys", "Keys")]) {
+        let g = glyph(id);
         if q.is_empty() && id == section {
-            nav.push_str(&format!("<b class=nav>{name}</b>"));
+            nav.push_str(&format!("<b class=nav><i class=ng>{g}</i>{name}</b>"));
         } else {
-            nav.push_str(&format!("<a class=nav href=\"https://kamaitachi.local/settings?s={id}\">{name}</a>"));
+            nav.push_str(&format!("<a class=nav href=\"https://kamaitachi.local/settings?s={id}\"><i class=ng>{g}</i>{name}</a>"));
         }
     }
     let mut body = String::new();
@@ -200,7 +242,7 @@ pub(super) fn html(find: &str, section: &str) -> String {
         if rows.is_empty() {
             continue;
         }
-        body.push_str(&format!("<h2>{}</h2>", name.to_uppercase()));
+        body.push_str(&format!("<h2>{name}</h2><div class=card>"));
         for r in rows {
             if let Kind::Themes = r.kind {
                 let now = p.value("theme");
@@ -212,23 +254,25 @@ pub(super) fn html(find: &str, section: &str) -> String {
                 body.push_str("</div>");
                 continue;
             }
-            let detail = if r.detail.is_empty() { String::new() } else { format!("<span>{}</span>", esc(r.detail)) };
-            body.push_str(&format!("<div class=row><div class=t><b>{}</b>{detail}</div><div class=cs>{}</div></div>", esc(r.title), control(r, &p, &s, id)));
+            body.push_str(&line(r.key, r.title, r.detail, &control(r, &p, &s, id)));
         }
+        body.push_str("</div>");
     }
     let keys: Vec<&(&str, &str)> = KEYS.iter().filter(|(k, d)| if q.is_empty() { section == "keys" } else { matches(k, d) }).collect();
     if !keys.is_empty() {
-        body.push_str("<h2>KEYS</h2>");
+        body.push_str("<h2>Keys</h2><div class=card>");
         for (k, d) in keys {
-            body.push_str(&format!("<div class=row><div class=t><b>{}</b></div><div class=cs><span class=k>{}</span></div></div>", esc(d), esc(k)));
+            let d = d[..1].to_uppercase() + &d[1..];
+            body.push_str(&line("keys", &d, "", &format!("<span class=k>{}</span>", esc(k))));
         }
+        body.push_str("</div>");
     }
     if (q.is_empty() && section == "privacy") || (!q.is_empty() && matches("cookies sign-ins sign out forget clear", "")) {
         let kept = crate::net::cookies::sites();
-        body.push_str(&format!(
-            "<div class=row><div class=t><b>Cookies and sign-ins</b><span>Kept for {kept} site{}. Chromium keeps its own</span></div><div class=cs><a class=btn href=\"https://kamaitachi.local/forget\">Sign out of everything</a></div></div>",
-            if kept == 1 { "" } else { "s" }
-        ));
+        let detail = format!("Kept for {kept} site{}. Chromium keeps its own", if kept == 1 { "" } else { "s" });
+        body.push_str("<h2>Sign-ins</h2><div class=card>");
+        body.push_str(&line("cookies", "Cookies and sign-ins", &detail, "<a class=btn href=\"https://kamaitachi.local/forget\">Sign out of everything</a>"));
+        body.push_str("</div>");
     }
     if body.is_empty() {
         body = format!("<p class=none>No setting has \u{201c}{}\u{201d} in it.</p>", esc(find.trim()));
@@ -236,49 +280,56 @@ pub(super) fn html(find: &str, section: &str) -> String {
     let on_accent = hex(super::colour::on_accent(s.light));
     format!(
         r#"<!doctype html><html><head><title>Settings</title><style>
-html {{ background: {page}; color: {text}; font-family: "Inter", "Segoe UI", sans-serif; font-size: 14px; }}
+html {{ background: {page}; color: {text}; font-family: "Inter", "Segoe UI", sans-serif; font-size: 13px; }}
 body {{ margin: 0; }}
-.wrap {{ display: flex; max-width: 900px; margin: 0 auto; padding: 48px 28px 90px; }}
-aside {{ flex: 0 0 196px; padding-right: 36px; }}
+.wrap {{ display: flex; max-width: 860px; margin: 0 auto; padding: 36px 28px 90px; }}
+aside {{ flex: 0 0 200px; margin-right: 32px; padding: 8px; background: {rail}; border-radius: 12px; align-self: flex-start; }}
 main {{ flex: 1 1 auto; min-width: 0; }}
-h1 {{ font-family: "Cinzel", Georgia, serif; font-weight: 400; font-size: 22px; letter-spacing: 2px; margin: 2px 0 20px 10px; }}
+h1 {{ font-family: "Cinzel", Georgia, serif; font-weight: 400; font-size: 17px; letter-spacing: 1.5px; margin: 8px 0 14px 10px; }}
 form {{ margin: 0; }}
-aside input {{ width: 100%; box-sizing: border-box; font-size: 13px; padding: 7px 10px; border: 1px solid {line}; border-radius: 8px; background: {field}; color: {text}; margin-bottom: 14px; }}
-.nav {{ display: block; padding: 7px 10px; margin: 1px 0; border-radius: 7px; color: {muted}; text-decoration: none; font-weight: 400; }}
-b.nav {{ background: {wash}; color: {text}; font-weight: 500; }}
-h2 {{ font-family: "Cinzel", Georgia, serif; font-size: 12.5px; font-weight: 700; letter-spacing: 1.6px; color: {muted}; margin: 4px 0 6px; }}
-.gap {{ height: 28px; }}
-.row {{ display: flex; align-items: center; padding: 13px 0; border-bottom: 1px solid {line}; }}
-.t {{ flex: 1 1 auto; padding-right: 20px; }}
-.t b {{ display: block; font-weight: 500; font-size: 14px; }}
-.t span {{ display: block; font-size: 12.5px; color: {muted}; margin-top: 3px; }}
+aside input {{ width: 100%; box-sizing: border-box; font-size: 12.5px; padding: 6px 9px; border: 1px solid {line}; border-radius: 8px; background: {field}; color: {text}; margin-bottom: 10px; }}
+.nav {{ display: block; height: 30px; line-height: 30px; padding: 0 10px; margin: 0 0 2px; border-radius: 8px; color: {muted}; text-decoration: none; font-weight: 400; border: 1px solid transparent; }}
+b.nav {{ background: {field}; color: {text}; font-weight: 500; border-color: {line}; }}
+.ng {{ display: inline-block; width: 16px; margin-right: 9px; font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-style: normal; font-size: 12px; }}
+h2 {{ font-size: 13px; font-weight: 600; color: {text}; margin: 6px 0 10px 2px; }}
+.gap {{ height: 26px; }}
+.card {{ background: {field}; border: 1px solid {line}; border-radius: 11px; }}
+.row {{ display: flex; align-items: center; padding: 10px 14px; border-top: 1px solid {line}; }}
+.card .row:first-child, .themes + .row {{ border-top: 0; }}
+.g {{ flex: 0 0 26px; height: 26px; line-height: 26px; margin-right: 12px; text-align: center; border-radius: 7px; background: {wash}; color: {glyph}; font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-style: normal; font-size: 12px; }}
+.t {{ flex: 1 1 auto; padding-right: 18px; }}
+.t b {{ display: block; font-weight: 400; font-size: 13px; }}
+.t span {{ display: block; font-size: 11.5px; color: {muted}; margin-top: 2px; }}
 .cs {{ flex: 0 0 auto; text-align: right; }}
-select {{ font-size: 13px; padding: 5px 10px; border: 1px solid {line}; border-radius: 8px; background: {field}; color: {text}; }}
-.sw {{ display: inline-block; width: 36px; height: 20px; border-radius: 10px; background: {line}; }}
+select {{ font-size: 12.5px; padding: 4px 9px; border: 1px solid {line}; border-radius: 7px; background: {field}; color: {text}; }}
+.sw {{ display: inline-block; width: 34px; height: 20px; border-radius: 10px; background: {off}; }}
 .sw i {{ display: block; width: 16px; height: 16px; border-radius: 8px; background: {knob}; margin: 2px; }}
 .sw.on {{ background: {accent}; }}
-.sw.on i {{ margin-left: 18px; background: {on_accent}; }}
-.dot {{ display: inline-block; width: 18px; height: 18px; padding: 2px; margin-left: 6px; border: 2px solid {page}; border-radius: 13px; }}
-.dot i {{ display: block; width: 18px; height: 18px; border-radius: 9px; }}
-.themes {{ display: flex; padding: 8px 0 16px; border-bottom: 1px solid {line}; }}
-.theme {{ flex: 1 1 0; margin-right: 12px; color: {text}; text-decoration: none; text-align: center; font-size: 12.5px; }}
+.sw.on i {{ margin-left: 16px; background: {on_accent}; }}
+.dot {{ display: inline-block; width: 16px; height: 16px; padding: 2px; margin-left: 5px; border: 2px solid {field}; border-radius: 12px; }}
+.dot i {{ display: block; width: 16px; height: 16px; border-radius: 8px; }}
+.themes {{ display: flex; align-items: flex-start; padding: 12px 14px 14px; border-bottom: 1px solid {line}; }}
+.theme {{ flex: 1 1 0; margin-right: 10px; color: {text}; text-decoration: none; text-align: center; font-size: 12px; }}
 .theme:last-child {{ margin-right: 0; }}
-.mini {{ display: flex; height: 76px; border-radius: 10px; border: 2px solid {line}; margin-bottom: 7px; }}
+.mini {{ display: flex; height: 64px; border-radius: 9px; border: 2px solid {line}; margin-bottom: 6px; }}
 .theme.on .mini {{ border-color: {accent}; }}
 .theme.on span {{ font-weight: 500; }}
-.mc {{ width: 30%; padding: 12px 0 0 8px; }}
-.mc i {{ display: block; height: 4px; width: 85%; border-radius: 2px; margin-bottom: 6px; }}
-.mk {{ flex: 1 1 auto; margin: 6px 6px 6px 0; border-radius: 5px; }}
-.k {{ font-size: 12.5px; color: {muted}; padding: 3px 8px; border: 1px solid {line}; border-radius: 6px; }}
-.btn {{ display: inline-block; font-size: 13px; padding: 6px 12px; border: 1px solid {line}; border-radius: 8px; color: {text}; text-decoration: none; }}
+.mc {{ width: 30%; padding: 10px 0 0 7px; }}
+.mc i {{ display: block; height: 4px; width: 85%; border-radius: 2px; margin-bottom: 5px; }}
+.mk {{ flex: 1 1 auto; margin: 5px 5px 5px 0; border-radius: 5px; }}
+.k {{ font-size: 11.5px; color: {muted}; padding: 2px 7px; border: 1px solid {line}; border-radius: 5px; }}
+.btn {{ display: inline-block; font-size: 12.5px; padding: 5px 11px; border: 1px solid {line}; border-radius: 7px; color: {text}; text-decoration: none; }}
 .none {{ color: {muted}; }}
-</style></head><body><div class=wrap><aside><h1>SETTINGS</h1><form action="https://kamaitachi.local/settings"><input name=q value="{find}" placeholder="Find a setting"></form>{nav}</aside><main>{body}</main></div></body></html>"#,
+</style></head><body><div class=wrap><aside><h1>Settings</h1><form action="https://kamaitachi.local/settings"><input name=q value="{find}" placeholder="Find a setting"></form>{nav}</aside><main>{body}</main></div></body></html>"#,
         field = hex(s.field),
         page = hex(if s.light { [0xfb, 0xfa, 0xf7, 255] } else { s.field }),
         text = hex(s.text),
         muted = hex(s.muted),
         line = hex(s.hairline),
-        wash = hex(s.wash),
+        wash = hex(super::design::mix(s.field, s.wash, 0.8)),
+        rail = hex(super::design::mix(if s.light { [0xfb, 0xfa, 0xf7, 255] } else { s.field }, s.wash, 0.45)),
+        glyph = hex(super::design::mix(s.field, s.text, 0.78)),
+        off = hex(super::design::mix(s.field, s.faint, 0.75)),
         accent = hex(s.accent),
         knob = if s.light { "#ffffff" } else { "#cfd3da" },
         find = esc(find),
