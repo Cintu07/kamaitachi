@@ -181,42 +181,69 @@ fn esc(s: &str) -> String {
 }
 
 /// A page of the browser's own with a heading, a box that searches it, and rows.
+/// The rows of a page in rounded cards: one card under each heading, or one for the
+/// whole list when it has none.
+fn carded(rows: &str) -> String {
+    if !rows.contains("<div class=row>") {
+        return rows.to_string();
+    }
+    let mut out = rows.replace("<h2>", "</div><h2>").replace("</h2>", "</h2><div class=card>");
+    out = match out.strip_prefix("</div>") {
+        Some(rest) => rest.to_string(),
+        None => format!("<div class=card>{out}"),
+    };
+    out + "</div>"
+}
+
 fn page(title: &str, action: &str, find: &str, hint: &str, rows: &str, extra: &str) -> String {
     let s = sk();
     let hex = |c: Rgba| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
     format!(
         r#"<!doctype html><html><head><title>{title}</title><style>
-html {{ background: {page}; color: {text}; font-family: "Inter", "Segoe UI", sans-serif; font-size: 14px; }}
+html {{ background: {page}; color: {text}; font-family: "Inter", "Segoe UI", sans-serif; font-size: 13px; }}
 body {{ margin: 0; }}
-main {{ max-width: 720px; margin: 0 auto; padding: 48px 28px 90px; }}
-h1 {{ font-family: "Cinzel", Georgia, serif; font-weight: 400; font-size: 22px; letter-spacing: 2px; margin: 0 0 18px; }}
-form {{ margin: 0 0 18px; }}
-input {{ width: 100%; box-sizing: border-box; font-size: 14px; padding: 9px 12px; border: 1px solid {line}; border-radius: 9px; background: {field}; color: {text}; }}
-h2 {{ font-family: "Cinzel", Georgia, serif; font-size: 12.5px; font-weight: 700; letter-spacing: 1.6px; color: {muted}; margin: 26px 0 4px; }}
-.row {{ display: flex; align-items: center; padding: 9px 0; border-bottom: 1px solid {line}; }}
+main {{ max-width: 680px; margin: 0 auto; padding: 40px 28px 90px; }}
+h1 {{ font-family: "Cinzel", Georgia, serif; font-weight: 400; font-size: 17px; letter-spacing: 1.5px; margin: 0 0 16px 2px; }}
+form {{ margin: 0 0 8px; }}
+input {{ width: 100%; box-sizing: border-box; font-size: 13px; padding: 8px 12px; border: 1px solid {line}; border-radius: 9px; background: {field}; color: {text}; }}
+h2 {{ font-size: 13px; font-weight: 600; color: {text}; margin: 24px 0 10px 2px; }}
+form + .card {{ margin-top: 18px; }}
+.card {{ background: {field}; border: 1px solid {line}; border-radius: 11px; }}
+.row {{ display: flex; align-items: center; padding: 9px 14px; border-top: 1px solid {line}; }}
+.card .row:first-child {{ border-top: 0; }}
+.g {{ flex: 0 0 26px; height: 26px; line-height: 26px; margin-right: 12px; text-align: center; border-radius: 7px; background: {wash}; color: {glyph}; font-style: normal; font-size: 11px; font-weight: 600; }}
 .row .go {{ flex: 1 1 auto; min-width: 0; color: {text}; text-decoration: none; }}
-.row b {{ display: block; font-weight: 500; }}
-.row span {{ display: block; font-size: 12.5px; color: {muted}; margin-top: 2px; }}
-.row i {{ flex: 0 0 auto; font-style: normal; font-size: 12px; color: {muted}; padding-left: 16px; }}
-.row a.x {{ flex: 0 0 auto; font-size: 12.5px; color: {muted}; padding-left: 16px; text-decoration: none; }}
-.btn {{ display: inline-block; font-size: 13px; padding: 6px 12px; border: 1px solid {line}; border-radius: 8px; color: {text}; text-decoration: none; margin-top: 24px; }}
-.none {{ color: {muted}; }}
-</style></head><body><main><h1>{heading}</h1><form action="{action}"><input name=q value="{find}" placeholder="{hint}"></form>{rows}{extra}</main></body></html>"#,
-        heading = title.to_uppercase(),
+.row b {{ display: block; font-weight: 400; font-size: 13px; }}
+.row span {{ display: block; font-size: 11.5px; color: {muted}; margin-top: 2px; }}
+.row em {{ flex: 0 0 auto; font-style: normal; font-size: 11.5px; color: {muted}; padding-left: 16px; }}
+.row a.x {{ flex: 0 0 auto; font-size: 12px; color: {muted}; margin-left: 6px; padding: 4px 9px; border: 1px solid {line}; border-radius: 7px; text-decoration: none; }}
+.btn {{ display: inline-block; font-size: 12.5px; padding: 5px 11px; border: 1px solid {line}; border-radius: 7px; color: {text}; text-decoration: none; margin-top: 22px; }}
+.none {{ color: {muted}; margin: 18px 2px; }}
+</style></head><body><main><h1>{title}</h1><form action="{action}"><input name=q value="{find}" placeholder="{hint}"></form>{rows}{extra}</main></body></html>"#,
+        rows = carded(rows),
         page = hex(if s.light { [0xfb, 0xfa, 0xf7, 255] } else { s.field }),
         field = hex(s.field),
         text = hex(s.text),
         muted = hex(s.muted),
         line = hex(s.hairline),
+        wash = hex(super::design::mix(s.field, s.wash, 0.8)),
+        glyph = hex(super::design::mix(s.field, s.text, 0.78)),
         find = esc(find),
     )
+}
+
+/// The letter in a row's tile: the first of its site's name.
+fn initial(url: &str) -> String {
+    let host = url.trim_start_matches("https://").trim_start_matches("http://").split('/').next().unwrap_or("").trim_start_matches("www.");
+    host.chars().find(|c| c.is_alphanumeric()).map_or("·".into(), |c| c.to_uppercase().to_string())
 }
 
 fn row(url: &str, title: &str, side: &str, remove: Option<String>) -> String {
     let shown = if title.is_empty() { url.trim_start_matches("https://") } else { title };
     let x = remove.map_or(String::new(), |r| format!("<a class=x href=\"{r}\">Remove</a>"));
     format!(
-        "<div class=row><a class=go href=\"{}\"><b>{}</b><span>{}</span></a><i>{}</i>{x}</div>",
+        "<div class=row><i class=g>{}</i><a class=go href=\"{}\"><b>{}</b><span>{}</span></a><em>{}</em>{x}</div>",
+        initial(url),
         esc(url),
         esc(shown),
         esc(url.trim_start_matches("https://")),
@@ -228,11 +255,11 @@ fn row(url: &str, title: &str, side: &str, remove: Option<String>) -> String {
 fn day_name(t: u64, today: u64) -> String {
     let d = t / 86_400;
     match today / 86_400 - d {
-        0 => "TODAY".into(),
-        1 => "YESTERDAY".into(),
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
         _ => {
             let (y, m, dd) = crate::adapters::civil_from_days(d as i64);
-            const M: [&str; 12] = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"];
+            const M: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
             format!("{} {} {y}", dd, M[(m as usize).saturating_sub(1).min(11)])
         }
     }
@@ -347,12 +374,13 @@ pub(super) fn downloads_html(find: &str) -> String {
         let gone = !std::path::Path::new(path).exists();
         let p = crate::url::encode(path);
         let acts = if gone {
-            "<i>moved or deleted</i>".to_string()
+            "<em>moved or deleted</em>".to_string()
         } else {
             format!("<a class=x href=\"https://kamaitachi.local/openfile?f={p}\">Open</a><a class=x href=\"https://kamaitachi.local/showfile?f={p}\">Show in folder</a>")
         };
         rows.push_str(&format!(
-            "<div class=row><div class=go><b>{}</b><span>{} · {}</span></div>{acts}</div>",
+            "<div class=row><i class=g>{}</i><div class=go><b>{}</b><span>{} · {}</span></div>{acts}</div>",
+            esc(&std::path::Path::new(&name).extension().map_or("·".into(), |e| e.to_string_lossy().chars().take(3).collect::<String>().to_uppercase())),
             esc(&name),
             size_words(size.parse().unwrap_or(0)),
             esc(from.trim_start_matches("https://"))
@@ -406,8 +434,8 @@ mod tests {
     #[test]
     fn days_have_names() {
         let now = 1_800_000_000;
-        assert_eq!(day_name(now, now), "TODAY");
-        assert_eq!(day_name(now - 86_400, now), "YESTERDAY");
-        assert_eq!(day_name(0, now), "1 JANUARY 1970");
+        assert_eq!(day_name(now, now), "Today");
+        assert_eq!(day_name(now - 86_400, now), "Yesterday");
+        assert_eq!(day_name(0, now), "1 January 1970");
     }
 }
