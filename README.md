@@ -73,13 +73,21 @@ A page that is on a malware or phishing list does not load at all. You get a war
 |---|---|
 | `Ctrl+L` or `Ctrl+K` | the address field: an address, words to search, or a few letters of an open tab |
 | `Ctrl+T`, `Ctrl+W` | new tab, close tab |
-| `Ctrl+Tab`, `Ctrl+1` to `9` | next tab, a tab by number. Hold `Ctrl` to see the numbers |
-| `Ctrl+S` | put the column of tabs away, or bring it back |
+| `Ctrl+Tab` | the tab you used before. Hold `Ctrl` for the list |
+| `Ctrl+Page Up` and `Down`, `Ctrl+1` to `9` | tabs in the column's order, a tab by number. Hold `Ctrl` to see the numbers |
+| `Alt+1` to `9` | another space |
+| `Ctrl+Alt+N`, `Ctrl+Alt+Left` and `Right` | a new tab side by side with this one, and from one page to the other |
+| `Ctrl+S`, `Ctrl+Shift+S` | put the tabs away, move them between the side and the top |
+| `Ctrl+Shift+X`, `Ctrl+Alt+X` | a picture of what you see, a picture of the whole page |
+| `Ctrl+Alt+L` | the passwords kept |
+| `Ctrl+Shift+P` | float a Chromium page's video |
+| `Ctrl+Shift+U` | what is hidden on this site, and bring it back |
+| `Ctrl+Shift+Space` | the address field, from any program. Off until you turn it on in Settings |
 | `Ctrl+F` | find on the page |
 | `Ctrl+D`, `Ctrl+Shift+O` | bookmark the page, all bookmarks |
 | `Ctrl+H`, `Ctrl+J` | history, downloads |
 | `Shift`+click a link | peek at it in a card over the page |
-| right-click a tab | pin, duplicate, mute, sleep, close the others |
+| right-click a tab | pin, rename, group, put side by side, move to a space, keep awake, allow ads |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` | copy the address, paste one and go |
 | `Ctrl+,` | settings |
 | `Ctrl+Shift+T` | open the last closed tab again |
@@ -95,11 +103,21 @@ Tabs from last time come back when kamaitachi starts, and each one loads only wh
 
 Drag an image onto the window and it becomes the new tab's wallpaper.
 
+## extensions and profiles
+
+Settings adds Chrome extensions from a Chrome Web Store link. They only run on pages Chromium shows, and each one takes memory while Chromium is open: Dark Reader took about 35 MB on bsky.app.
+
+A profile has its own window, tabs, bookmarks, history, sign-ins, passwords, extensions and settings. `kamaitachi.exe --profile Work` opens one, and so does Settings. Every profile is a process of its own. Starting a profile that is already open brings up its window.
+
+Bookmarks, and only bookmarks, can be kept the same on several computers through a folder they already share, such as one in OneDrive, so there is no account and no server. Anyone who can open that folder can read the bookmarks in it.
+
+Passwords for pages in the light engine are kept in Windows Credential Manager, and the ones for Chromium pages are in Chromium's own profile.
+
 ## the look, and changing it
 
 The window is white marble with Aegean blue. The tabs are a column down the left and the page is a card beside it, with nothing above it. The address sits at the top of the column, and `Ctrl+L` brings it up over the page as a field that also finds open tabs. The tab you are on fills with grey as you read down its page, and a tab that has let its page go is dimmed. The marble veins are two pencil strokes, so they are not kept in memory as a picture. Night puts the same layout on dark slate, with the accent made lighter so it still reads. Settings has ten more looks: Paper, Sand, Sage, Mist and Rose by day, and Ink, Ocean, Forest, Plum and Ember at night. Each is the same ladder of lightness with a different tint, and the tests check that text clears the same contrast in all twelve. With glass on, Windows blurs whatever is behind the window and the marble becomes a tint over it. The interface is set in Inter, and the name and headings in Cinzel.
 
-Settings is a page of its own, at `kamaitachi.local/settings`, with a box that finds a setting by its words. There you can pick light, dark or whatever Windows uses, one of six accent colours, the tabs on the left or the right, how wide the column is, roomier tabs, the card or edge to edge, the search engine and the page zoom. Tabs can sleep after 10, 30 or 60 minutes and close after a day or a week. Click trackers can be taken out of links, and Global Privacy Control sent with every page. Every choice is written to `%APPDATA%\hayate\settings.txt` as one `name = value` line, which can also be edited by hand.
+Settings is a page of its own, at `kamaitachi.local/settings`, with a box that finds a setting by its words. There you can pick light, dark or whatever Windows uses, one of six accent colours, the tabs on the left, on the right or across the top, a column of letters, an address bar above the page, a background for the new tab, how wide the column is, roomier tabs, the card or edge to edge, the search engine and the page zoom. Tabs can sleep after 10, 30 or 60 minutes and close after a day or a week. Click trackers can be taken out of links, and Global Privacy Control sent with every page. Every choice is written to `%APPDATA%\hayate\settings.txt` as one `name = value` line, which can also be edited by hand.
 
 ## environment variables
 
