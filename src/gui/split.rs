@@ -144,6 +144,9 @@ impl App {
 
     pub(super) fn end_split_drag(&mut self) {
         if std::mem::take(&mut self.dragging_split) {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
             self.split_changed();
             self.render();
         }

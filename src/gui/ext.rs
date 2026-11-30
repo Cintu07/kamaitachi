@@ -223,6 +223,14 @@ impl App {
         }
     }
 
+    /// The hidden view could not be made: what was waiting for it is dropped, so the
+    /// next try starts afresh.
+    pub(super) fn ext_give_up(&mut self) {
+        self.ext_helper = false;
+        self.ext_jobs.clear();
+        self.ext_popups.clear();
+    }
+
     /// The hidden view is ready: it does the queued work and goes.
     pub(super) fn ext_ready(&mut self, ctl: ICoreWebView2Controller) {
         let jobs = std::mem::take(&mut self.ext_jobs);

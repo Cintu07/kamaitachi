@@ -15,6 +15,7 @@ mod colour;
 mod design;
 mod drag;
 mod pick;
+mod over;
 mod passwords;
 mod places;
 mod prefs;
@@ -289,6 +290,11 @@ struct App {
     ext_ctl: Option<ICoreWebView2Controller>,
     /// (folder, popup page) of extensions on their way in
     ext_popups: Vec<(String, String)>,
+    /// where each Chromium view was last put, by tab; None is hidden
+    placed: Vec<(u64, Option<[i32; 4]>)>,
+    /// this frame's panels, and what is cut out of each Chromium view for them
+    panels: Vec<over::Hole>,
+    cut: Vec<(isize, [i32; 4], Vec<over::Hole>)>,
     /// a sign-in that may be kept
     offer: Option<passwords::Offer>,
     /// the accounts kept for a site, open under its sign-in box
@@ -488,6 +494,9 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             ext_helper: false,
             ext_ctl: None,
             ext_popups: Vec::new(),
+            placed: Vec::new(),
+            panels: Vec::new(),
+            cut: Vec::new(),
             offer: None,
             accounts: None,
             chromium_sites: None,
@@ -1229,6 +1238,22 @@ impl App {
         self.update_views();
     }
 
+    /// Tab `i` is done with Chromium: its view closes, and the memory goes with it.
+    fn leave_full(&mut self, i: usize) {
+        let t = &mut self.tabs[i];
+        t.full_mode = false;
+        t.pending = None;
+        t.parked = false;
+        t.playing = false;
+        t.picture = None;
+        t.picture_img = None;
+        if let Some(f) = t.full.take() {
+            unsafe {
+                let _ = f.ctl.Close();
+            }
+        }
+    }
+
     /// Puts a warning page in tab `i` in place of a flagged site.
     fn show_danger(&mut self, i: usize, url: String, push: bool) {
         if let Some(f) = self.tabs[i].full.take() {
@@ -1251,6 +1276,7 @@ impl App {
 
     /// Lays out a page made here (warnings, errors) into tab `i`.
     fn show_html(&mut self, i: usize, html: &str, title: &str) {
+        self.leave_full(i);
         let doc = load::from_html(html, Url { host: "kamaitachi.local".into(), path: "/".into() }, 1);
         let (vw, vh) = (self.view_w(), self.view_h());
         let styles = Cascade { dom: &doc.dom, sheets: &doc.sheets, vw, vh }.run();
@@ -1299,22 +1325,46 @@ impl App {
     }
 
     /// Shows each tab's full view only while its tab is active; hidden ones sleep.
-    fn update_views(&mut self) {
+    /// Puts every Chromium view where it belongs: the page in front, and the one beside
+    /// it in a pair, shown in their places, and all the others hidden. Every frame checks
+    /// this, so nothing that changes the tab in front can leave the old page covering
+    /// the new one. Only a view that has to change is touched.
+    fn place_views(&mut self) {
         let k = self.scale;
-        let rect = |b: Rect| RECT { left: (b.x * k) as i32, top: (b.y * k) as i32, right: ((b.x + b.w) * k) as i32, bottom: ((b.y + b.h) * k) as i32 };
-        let r = rect(self.page_box());
+        let rect = |b: Rect| [(b.x * k) as i32, (b.y * k) as i32, ((b.x + b.w) * k) as i32, ((b.y + b.h) * k) as i32];
+        let (cur, other) = (self.cur, self.other_pane());
+        let want: Vec<(u64, Option<[i32; 4]>)> = (0..self.tabs.len())
+            .filter(|&i| self.tabs[i].full.is_some())
+            .map(|i| {
+                let front = (i == cur || Some(i) == other) && self.tabs[i].full_mode;
+                (self.tabs[i].id, front.then(|| rect(self.page_box_for(i))))
+            })
+            .collect();
+        if want == self.placed {
+            return;
+        }
+        for w in &want {
+            if !self.placed.contains(w)
+                && let Some(f) = self.tabs.iter().find(|t| t.id == w.0).and_then(|t| t.full.as_ref())
+            {
+                let [left, top, right, bottom] = w.1.unwrap_or_else(|| rect(self.page_box()));
+                full::place(&f.ctl, RECT { left, top, right, bottom }, w.1.is_some());
+            }
+        }
+        self.placed = want;
+    }
+
+    fn update_views(&mut self) {
+        self.place_views();
         let cur = self.cur;
         let other = self.other_pane();
-        let ro = other.map(|o| rect(self.page_box_for(o)));
         let mut wake = Vec::new();
         for (i, t) in self.tabs.iter_mut().enumerate() {
             let front = i == cur || Some(i) == other;
             if front {
                 t.used = Instant::now();
             }
-            if let Some(f) = &t.full {
-                full::place(&f.ctl, if Some(i) == other { ro.unwrap_or(r) } else { r }, front && t.full_mode);
-            } else if front && t.full_mode && t.parked && !t.requested {
+            if t.full.is_none() && front && t.full_mode && t.parked && !t.requested {
                 wake.push(i);
             }
             if !front {
@@ -1376,7 +1426,8 @@ impl App {
         let budget: f32 = std::env::var("HAYATE_BUDGET_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(500.0);
         let total = private_mb() + self.full_mb;
         let cur = self.cur;
-        let awake: Vec<bool> = self.tabs.iter().map(|t| crate::web::sites::has(&t.host(), "awake")).collect();
+        // a page you can hear, and a site you keep awake, are left alone
+        let awake: Vec<bool> = self.tabs.iter().map(|t| t.playing || crate::web::sites::has(&t.host(), "awake")).collect();
         let mut idle: Vec<(usize, Instant)> = self.tabs.iter().enumerate().filter(|(i, t)| *i != cur && t.full.is_some() && !awake[*i]).map(|(i, t)| (i, t.used)).collect();
         idle.sort_by_key(|x| x.1);
         if total > budget * 0.9
@@ -1478,6 +1529,9 @@ impl App {
     }
 
     fn full_failed(&mut self, err: &str) {
+        if self.ext_ctl.is_none() {
+            self.ext_give_up();
+        }
         let ids: Vec<u64> = self.tabs.iter().filter(|t| t.full_mode && t.full.is_none()).map(|t| t.id).collect();
         for id in ids {
             if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
@@ -1545,6 +1599,14 @@ impl App {
                         }
                         continue;
                     };
+                    if !self.tabs[i].full_mode {
+                        // the tab went back to the light engine while this was starting
+                        self.tabs[i].requested = false;
+                        unsafe {
+                            let _ = ctl.Close();
+                        }
+                        continue;
+                    }
                     let env = self.env.clone();
                     match full::wire(&ctl, tab, env) {
                         Ok(wv) => {
@@ -1555,6 +1617,7 @@ impl App {
                                 full::mute(&wv, true);
                             }
                             self.tabs[i].full = Some(FullView { ctl, wv });
+                            self.placed.retain(|p| p.0 != tab);
                             self.tabs[i].requested = false;
                             self.tabs[i].parked = false;
                             self.tabs[i].picture_img = None;
@@ -1568,6 +1631,10 @@ impl App {
                         }
                         Err(e) => self.full_failed(&e.message()),
                     }
+                }
+                full::Ev::Failed { tab, err } if tab == ext::HELPER => {
+                    self.ext_give_up();
+                    self.say(&format!("Chromium did not start: {err}"));
                 }
                 full::Ev::Failed { err, .. } => self.full_failed(&err),
                 full::Ev::Url { tab, url } => {
@@ -1614,6 +1681,17 @@ impl App {
                 full::Ev::Key { vk, alt } => {
                     self.key(VIRTUAL_KEY(vk as u16), Mods { ctrl: key_down(VK_CONTROL), shift: key_down(VK_SHIFT), alt });
                 }
+                full::Ev::Focus { tab } => {
+                    // a click on a Chromium page reaches it and not us: whatever was open
+                    // over it closes, and in a pair the outline moves to it
+                    let used = std::mem::take(&mut self.addr_focused) | self.tab_menu.take().is_some();
+                    if let Some(o) = self.other_pane().filter(|&o| self.tabs[o].id == tab) {
+                        self.pick_tab(o);
+                        self.render();
+                    } else if used {
+                        self.render();
+                    }
+                }
                 full::Ev::Danger { tab, url } => {
                     if let Some(i) = self.tabs.iter().position(|t| t.id == tab) {
                         self.show_danger(i, url, true);
@@ -1646,10 +1724,9 @@ impl App {
         }
         let pid = self.tabs.iter().find_map(|t| t.full.as_ref()).map_or(0, |f| full::browser_pid(&f.wv));
         let mb = if pid == 0 { 0.0 } else { full::tree_mb(pid) };
-        self.full_mb = mb;
+        let before = std::mem::replace(&mut self.full_mb, mb);
         self.govern();
-        if (mb - self.full_mb).abs() > 0.5 {
-            self.full_mb = mb;
+        if (mb - before).abs() > 0.5 {
             self.render();
         }
     }
@@ -1797,7 +1874,7 @@ impl App {
                 if q.starts_with("copy") {
                     match passwords::password(&site, &user) {
                         Some(pw) => {
-                            self.copy(&pw);
+                            self.copy_secret(&pw);
                             self.say("password copied");
                         }
                         None => self.say("Windows has no password kept for that"),
@@ -2228,6 +2305,25 @@ impl App {
         }
     }
 
+    /// Copies a password: Windows is asked to keep it out of the clipboard's history
+    /// (Win+V), off your other computers, and away from clipboard watchers.
+    fn copy_secret(&self, s: &str) {
+        self.copy(s);
+        unsafe {
+            if OpenClipboard(Some(self.hwnd)).is_err() {
+                return;
+            }
+            for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+                let format = RegisterClipboardFormatW(name);
+                // a zero says no; the first only has to be there
+                if let Ok(h) = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4) {
+                    let _ = SetClipboardData(format, Some(HANDLE(h.0)));
+                }
+            }
+            let _ = CloseClipboard();
+        }
+    }
+
     /// Copy, cut and paste in whatever is being edited.
     fn clipboard_key(&mut self, vk: VIRTUAL_KEY) -> bool {
         // a password can be pasted in but not copied out
@@ -2254,7 +2350,15 @@ impl App {
 
     /// Returns true when the key was used.
     fn key(&mut self, vk: VIRTUAL_KEY, m: Mods) -> bool {
+        if m.ctrl && m.alt && key_down(VK_RMENU) {
+            return false;
+        }
         let Mods { ctrl, shift, alt } = m;
+        if alt && vk == VK_F4 {
+            // without Windows' title bar, Windows leaves this one to us
+            self.window_button(Hit::WinClose);
+            return true;
+        }
         if vk == VK_ESCAPE && (self.accounts.take().is_some() || self.menu_escape() || (self.find.is_none() && !self.addr_focused && self.close_peek())) {
             return true;
         }
@@ -2466,6 +2570,9 @@ impl App {
         }
         if self.hit(x, y) == Hit::Divider {
             self.dragging_split = true;
+            unsafe {
+                SetCapture(self.hwnd);
+            }
             return;
         }
         self.click_other(x, y);
@@ -2625,7 +2732,9 @@ impl App {
             // most of the way in the first frames, so the wheel feels direct
             t.scroll = if d.abs() < 1.0 || !smooth { t.target } else { t.scroll + d * 0.45 };
         }
+        self.place_views();
         let card = self.card_colour();
+        self.panels.clear();
         self.hits.clear();
         let t0 = Instant::now();
         self.gpu.begin(self.frame_colour());
@@ -2651,6 +2760,7 @@ impl App {
         self.draw_menu();
         self.draw_accounts();
         self.draw_tab_menu();
+        self.cut_views();
         if std::env::var_os("HAYATE_FRAMES").is_some() {
             eprintln!("frame {:.2} ms (page {:.2})", t0.elapsed().as_secs_f64() * 1000.0, t1.as_secs_f64() * 1000.0);
         }

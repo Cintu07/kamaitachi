@@ -187,6 +187,9 @@ impl App {
         // as wide as its longest line
         let longest = items.iter().map(|(l, _)| self.ui_text(l, 13.0, 400, UI_FONT, [0; 4]).1).fold(0.0, f32::max);
         let r = menu_box((x / self.scale, y / self.scale), items.len(), (longest + 34.0).max(180.0), (w, h));
+        unsafe {
+            let _ = SetFocus(Some(self.hwnd));
+        }
         self.tab_menu = Some(Menu { target, items, r, hover: None, top: 0 });
         self.motion.menu = Some(Instant::now());
         self.render();

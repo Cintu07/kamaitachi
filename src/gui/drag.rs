@@ -106,6 +106,7 @@ impl App {
                 let b = self.page_box();
                 let half = Rect::new(b.x + b.w / 2.0 + 4.0, b.y + 8.0, b.w / 2.0 - 12.0, b.h - 16.0);
                 let a = s.accent;
+                self.over_page(half, 9.0);
                 self.rect(half, [a[0], a[1], a[2], 34], 9.0);
                 self.outline(half, 9.0, [a[0], a[1], a[2], 140]);
                 let words = "Side by side";

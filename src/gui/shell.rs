@@ -213,6 +213,7 @@ impl App {
                 let a = 22 - n as u8 * 3;
                 self.rect(Rect::new(edge + if p.side == Side::Left { n as f32 } else { 7.0 - n as f32 }, 0.0, 1.0, h), [0, 0, 0, a], 0.0);
             }
+            self.over_page(col, 0.0);
             self.rect(col, ground, 0.0);
         }
         if p.veins && s.frame[3] == 255 {

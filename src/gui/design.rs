@@ -235,6 +235,7 @@ impl App {
     /// A raised panel: its shadow, its face and its edge.
     pub(super) fn panel(&mut self, r: Rect, radius: f32, sh: &Shadow, fade: f32) {
         let s = sk();
+        self.over_page(r, radius);
         self.shadow(r, radius, sh, fade);
         self.rect(r, motion::fade(s.field, fade), radius);
         self.outline(r, radius, motion::fade(s.hairline, fade));

@@ -9,7 +9,7 @@ use webview2_com::*;
 use windows::core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::LoadLibraryW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_RMENU, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub const WM_FULL: u32 = WM_APP + 1;
@@ -32,6 +32,8 @@ pub enum Ev {
     /// for an extension's page). Never empty, which would mean you asked
     NewWindow { url: String, from: String },
     Key { vk: u32, alt: bool },
+    /// the page got the keyboard, by a click most of the time
+    Focus { tab: u64 },
     /// a jpeg of what the tab shows, kept for when it is parked
     Picture { tab: u64, jpeg: Vec<u8> },
     /// the blocker stopped a request
@@ -299,6 +301,13 @@ pub fn wire(ctl: &ICoreWebView2Controller, tab: u64, env: Option<ICoreWebView2En
             })),
             &mut tok,
         )?;
+        ctl.add_GotFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                push(Ev::Focus { tab });
+                Ok(())
+            })),
+            &mut tok,
+        )?;
         // the browser's own shortcuts still work while the page has the keyboard
         ctl.add_AcceleratorKeyPressed(
             &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
@@ -313,15 +322,10 @@ pub fn wire(ctl: &ICoreWebView2Controller, tab: u64, env: Option<ICoreWebView2En
                 }
                 let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
                 let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
-                let ours = if alt {
-                    matches!(vk, 0x25 | 0x27 | 0x44)
-                } else if ctrl {
-                    // L T W Tab 1-9, K to find a tab, M to mute, shift+E to switch engines
-                    matches!(vk, 0x4C | 0x54 | 0x57 | 0x09 | 0x31..=0x39) || (!shift && vk == 0x4B) || vk == 0x4D || (shift && vk == 0x45)
-                } else {
-                    matches!(vk, 0x74 | 0x75)
-                };
-                if ours {
+                // Ctrl+Alt comes as an ordinary key down, and right Alt types letters
+                let alt = alt || GetKeyState(VK_MENU.0 as i32) < 0;
+                let altgr = ctrl && GetKeyState(VK_RMENU.0 as i32) < 0;
+                if !altgr && ours(vk, ctrl, shift, alt) {
                     a.SetHandled(true)?;
                     push(Ev::Key { vk, alt });
                 }
@@ -331,6 +335,26 @@ pub fn wire(ctl: &ICoreWebView2Controller, tab: u64, env: Option<ICoreWebView2En
         )?;
     }
     Ok(wv)
+}
+
+/// Whether a key pressed in a Chromium page is one of the browser's own. The rest stay
+/// with the page, which has its own uses for many of them: Ctrl+F finds in Chromium,
+/// Ctrl+S, Ctrl+D, Ctrl+Z and the rest of the plain ones belong to web apps.
+fn ours(vk: u32, ctrl: bool, shift: bool, alt: bool) -> bool {
+    let key = |keys: &[u8]| vk < 256 && keys.contains(&(vk as u8));
+    let digit = (0x31..=0x39).contains(&vk);
+    match (ctrl, alt) {
+        // side by side, the passwords kept, and from one page of a pair to the other
+        (true, true) => key(b"NL") || matches!(vk, 0x25 | 0x27),
+        // back, forward, the address, a space, and closing the window
+        (false, true) => digit || key(b"D") || matches!(vk, 0x25 | 0x27 | 0x73),
+        // engine, hide, what is hidden, float the video, tabs on top, reopen, bookmarks,
+        // copy and paste an address, and the tab before and after
+        (true, false) if shift => key(b"EHUPSTOCV") || digit || matches!(vk, 0x09 | 0xDB | 0xDD),
+        // address, tabs, mute, history, downloads, settings, zoom
+        (true, false) => key(b"LKTWMHJ") || digit || matches!(vk, 0x09 | 0x21 | 0x22 | 0xBC),
+        (false, false) => matches!(vk, 0x74 | 0x75),
+    }
 }
 
 fn json_str(s: &str) -> String {
@@ -359,11 +383,38 @@ pub fn place(ctl: &ICoreWebView2Controller, r: RECT, visible: bool) {
             if let Ok(w19) = wv.cast::<ICoreWebView2_19>() {
                 let _ = w19.SetMemoryUsageTargetLevel(if visible { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW });
             }
-            if !visible && let Ok(w3) = wv.cast::<ICoreWebView2_3>() {
+            let mut sound = BOOL(0);
+            if let Ok(w8) = wv.cast::<ICoreWebView2_8>() {
+                let _ = w8.IsDocumentPlayingAudio(&mut sound);
+            }
+            // one you can hear goes on playing
+            if !visible && !sound.as_bool() && let Ok(w3) = wv.cast::<ICoreWebView2_3>() {
                 // a hidden tab stops running scripts and timers until shown again
                 let _ = w3.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
             }
         }
+    }
+}
+
+/// The window a view is drawn in: the child of ours that sits where the view was put.
+pub fn window_of(ctl: &ICoreWebView2Controller, parent: HWND) -> Option<HWND> {
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GetWindowRect, IsWindowVisible, GW_CHILD, GW_HWNDNEXT};
+    unsafe {
+        let mut b = RECT::default();
+        ctl.Bounds(&mut b).ok()?;
+        let mut h = GetWindow(parent, GW_CHILD).ok();
+        while let Some(c) = h.filter(|c| !c.is_invalid()) {
+            let mut r = RECT::default();
+            let _ = GetWindowRect(c, &mut r);
+            let mut at = windows::Win32::Foundation::POINT { x: r.left, y: r.top };
+            let _ = ScreenToClient(parent, &mut at);
+            if IsWindowVisible(c).as_bool() && at.x == b.left && at.y == b.top && r.right - r.left == b.right - b.left {
+                return Some(c);
+            }
+            h = GetWindow(c, GW_HWNDNEXT).ok();
+        }
+        None
     }
 }
 
@@ -731,6 +782,22 @@ pub fn is_app(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_keeps_its_keys_and_hands_over_ours() {
+        let (no, yes) = (false, true);
+        // (key, ctrl, shift, alt): ours
+        for (k, c, s, a) in [
+            (b'P', yes, yes, no), (b'U', yes, yes, no), (b'S', yes, yes, no), (b'T', yes, yes, no), (b'N', yes, no, yes), (b'L', yes, no, yes),
+            (b'1', no, no, yes), (b'9', yes, no, no), (b'L', yes, no, no), (b'H', yes, no, no), (0xDB, yes, yes, no), (0x25, yes, no, yes), (0x73, no, no, yes), (0x21, yes, no, no),
+        ] {
+            assert!(ours(k as u32, c, s, a), "{k:#x} ctrl {c} shift {s} alt {a}");
+        }
+        // the page's: copy, paste, select all, undo, save, find, plain letters and digits
+        for (k, c, s, a) in [(b'C', yes, no, no), (b'V', yes, no, no), (b'A', yes, no, no), (b'Z', yes, no, no), (b'S', yes, no, no), (b'F', yes, no, no), (b'P', no, no, no), (b'1', no, yes, no), (b'N', no, no, yes)] {
+            assert!(!ours(k as u32, c, s, a), "{k:#x} ctrl {c} shift {s} alt {a}");
+        }
+    }
 
     #[test]
     fn a_new_window_always_has_a_site_or_a_stranger_behind_it() {
