@@ -74,6 +74,10 @@ pub struct Prefs {
     pub bar: bool,
     /// the column shows only each tab's letter
     pub icons: bool,
+    /// Ctrl+Tab goes through tabs by when you last used them
+    pub recent: bool,
+    /// Ctrl+Shift+Space brings the address field up from any program
+    pub anywhere: bool,
     /// Windows draws its own title bar above the window
     pub title_bar: bool,
     /// percent
@@ -129,6 +133,8 @@ impl Default for Prefs {
             passwords: true,
             bar: false,
             icons: false,
+            recent: true,
+            anywhere: false,
             title_bar: false,
             zoom: 100,
             home: 0,
@@ -251,6 +257,8 @@ impl Prefs {
             "passwords" => self.passwords,
             "bar" => self.bar,
             "icons" => self.icons,
+            "recent" => self.recent,
+            "anywhere" => self.anywhere,
             "title_bar" => self.title_bar,
             _ => return None,
         })
@@ -338,6 +346,8 @@ impl Prefs {
                     "passwords" => &mut self.passwords,
                     "bar" => &mut self.bar,
                     "icons" => &mut self.icons,
+                    "recent" => &mut self.recent,
+                    "anywhere" => &mut self.anywhere,
                     "title_bar" => &mut self.title_bar,
                     _ => return false,
                 };

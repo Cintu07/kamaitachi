@@ -73,6 +73,7 @@ fn sections() -> Vec<(&'static str, &'static str, Vec<Row>)> {
                 row("close_after", "Close tabs you leave alone", "Ctrl+Shift+T brings one back", list(&[("0", "Never"), ("12", "After 12 hours"), ("24", "After a day"), ("168", "After a week")])),
                 row("close_goes_back", "Closing a tab goes back to the one before", "Off, you land on the tab beside it", Kind::Switch),
                 row("keep_window", "Keep the window when its last tab closes", "Off, closing the last tab closes the window", Kind::Switch),
+                row("recent", "Ctrl+Tab goes by most recent", "Off, it goes down the column. Ctrl+Page Down always does", Kind::Switch),
                 row("beside", "Links open beside their page", "A link opened in a new tab goes right after the tab it came from", Kind::Switch),
             ],
         ),
@@ -82,6 +83,7 @@ fn sections() -> Vec<(&'static str, &'static str, Vec<Row>)> {
             vec![
                 row("search", "Search with", "Where words typed in the address field go", engines),
                 row("zoom", "Page zoom", "Where every page starts. Ctrl+ and Ctrl- change it", list(&[("90", "90%"), ("100", "100%"), ("110", "110%"), ("125", "125%"), ("150", "150%")])),
+                row("anywhere", "Address field from any program", "Ctrl+Shift+Space brings the browser up with the field ready, while it is running", Kind::Switch),
                 row("smooth", "Smooth scrolling", "Each notch of the wheel glides over a few frames instead of jumping", Kind::Switch),
                 row("backspace_back", "Backspace goes back", "As older browsers did", Kind::Switch),
             ],
@@ -154,7 +156,8 @@ const KEYS: &[(&str, &str)] = &[
     ("Ctrl+L or Ctrl+K", "go somewhere, or to an open tab"),
     ("Ctrl+T, Ctrl+W", "new tab, close tab"),
     ("Ctrl+Shift+T", "open the last closed tab again"),
-    ("Ctrl+Tab, Ctrl+1 to 9", "next tab, a tab by number"),
+    ("Ctrl+Tab", "the tab you used before. Hold Ctrl for the list"),
+    ("Ctrl+Page Up and Down, Ctrl+1 to 9", "tabs in the column's order, a tab by number"),
     ("Ctrl+Shift+[ and ]", "the tab before, the tab after"),
     ("Ctrl+Alt+N", "a new tab side by side with this page"),
     ("Ctrl+Alt+L", "the passwords kept"),
@@ -427,6 +430,7 @@ impl App {
     pub(super) fn apply_prefs(&mut self) {
         let p = prefs::get();
         super::window::frame(self.hwnd);
+        self.anywhere_key();
         skin::refresh();
         crate::url::set_search(SEARCH[p.search].1);
         crate::web::block::set_on(p.block_ads);

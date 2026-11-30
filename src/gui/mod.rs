@@ -27,6 +27,7 @@ mod sitecard;
 mod import;
 mod spaces;
 mod strip;
+mod switcher;
 mod split;
 mod tabs;
 mod welcome;
@@ -292,6 +293,10 @@ struct App {
     ext_ctl: Option<ICoreWebView2Controller>,
     /// (folder, popup page) of extensions on their way in
     ext_popups: Vec<(String, String)>,
+    /// the list of recent tabs, up while Ctrl is held
+    switcher: Option<switcher::Switcher>,
+    /// Windows gave us Ctrl+Shift+Space
+    anywhere: bool,
     /// the name to show beside the column of letters this frame
     icon_name: Option<(String, Rect)>,
     /// the page is being drawn for a picture, without its scrollbar
@@ -500,6 +505,8 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             ext_helper: false,
             ext_ctl: None,
             ext_popups: Vec::new(),
+            switcher: None,
+            anywhere: false,
             icon_name: None,
             capturing: false,
             placed: Vec::new(),
@@ -648,6 +655,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 app.render();
                 LRESULT(0)
             }
+            WM_HOTKEY => {
+                app.from_anywhere();
+                LRESULT(0)
+            }
             WM_NCHITTEST => {
                 let r = DefWindowProcW(hwnd, msg, wp, lp);
                 // Windows' own borders on the sides and bottom stay its own
@@ -690,6 +701,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 }
                 if wp.0 == 2 {
                     app.measure_full();
+                    return LRESULT(0);
+                }
+                if wp.0 == 8 {
+                    app.watch_switch();
                     return LRESULT(0);
                 }
                 if wp.0 == 6 {
@@ -820,6 +835,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             WM_KEYUP if VIRTUAL_KEY(wp.0 as u16) == VK_CONTROL => {
                 app.ctrl_held = false;
+                app.finish_switch(true);
                 app.render();
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
@@ -2375,7 +2391,7 @@ impl App {
             self.window_button(Hit::WinClose);
             return true;
         }
-        if vk == VK_ESCAPE && (self.accounts.take().is_some() || self.menu_escape() || (self.find.is_none() && !self.addr_focused && self.close_peek())) {
+        if vk == VK_ESCAPE && (self.finish_switch(false) || self.accounts.take().is_some() || self.menu_escape() || (self.find.is_none() && !self.addr_focused && self.close_peek())) {
             return true;
         }
         if self.pick_key(vk) || (self.addr_focused && self.address_key(vk)) || (!self.addr_focused && self.find_key(vk, m)) {
@@ -2483,6 +2499,7 @@ impl App {
                     self.close_tab(c);
                 }
                 VK_R => self.reload(),
+                VK_TAB if prefs::get().recent => self.switch_recent(shift),
                 VK_TAB => self.step_tab(shift),
                 VK_OEM_PLUS | VK_ADD => self.set_zoom(self.zoom * 1.1),
                 VK_OEM_MINUS | VK_SUBTRACT => self.set_zoom(self.zoom / 1.1),
@@ -2786,6 +2803,7 @@ impl App {
         self.draw_menu();
         self.draw_accounts();
         self.draw_tab_menu();
+        self.draw_switcher();
         self.cut_views();
         if std::env::var_os("HAYATE_FRAMES").is_some() {
             eprintln!("frame {:.2} ms (page {:.2})", t0.elapsed().as_secs_f64() * 1000.0, t1.as_secs_f64() * 1000.0);
