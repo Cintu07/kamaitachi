@@ -72,6 +72,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_UI_Shell",
     "Win32_UI_Controls",
+    "Win32_Security_Credentials",
 ] }
 windows-core = "0.62"
 # full-engine tabs: the WebView2 (Chromium) runtime that ships with windows, loaded on first use

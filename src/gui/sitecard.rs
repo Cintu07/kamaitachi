@@ -40,6 +40,20 @@ impl App {
         self.session_changed();
     }
 
+    // ---- passwords ----
+
+    pub(super) fn show_passwords(&mut self, i: usize, find: &str, push: bool) {
+        let html = self.passwords_html(find);
+        let t = &mut self.tabs[i];
+        if push && !t.url.is_empty() && !t.url.starts_with("https://kamaitachi.local/passwords") {
+            t.back.push((t.url.clone(), t.scroll));
+            t.fwd.clear();
+        }
+        t.full_mode = false;
+        t.url = "https://kamaitachi.local/passwords".into();
+        self.show_html(i, &html, "Passwords");
+    }
+
     // ---- what is hidden on a site ----
 
     /// Ctrl+Shift+U: the boxes hidden on the site in front, each with a way back.

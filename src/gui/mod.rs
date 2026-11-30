@@ -15,6 +15,7 @@ mod colour;
 mod design;
 mod drag;
 mod pick;
+mod passwords;
 mod places;
 mod prefs;
 mod settings;
@@ -219,6 +220,8 @@ impl Tab {
 enum Hit {
     None,
     Divider,
+    OfferKeep,
+    OfferNever,
     /// a tab group's heading in the column
     Group(u32),
     /// a tab playing out of sight, at the column's foot
@@ -279,6 +282,10 @@ struct App {
     ext_ctl: Option<ICoreWebView2Controller>,
     /// (folder, popup page) of extensions on their way in
     ext_popups: Vec<(String, String)>,
+    /// a sign-in that may be kept
+    offer: Option<passwords::Offer>,
+    /// the accounts kept for a site, open under its sign-in box
+    accounts: Option<passwords::Accounts>,
     /// the space being named in the address field
     renaming_space: Option<usize>,
     groups: Vec<groups::Group>,
@@ -458,6 +465,8 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             ext_helper: false,
             ext_ctl: None,
             ext_popups: Vec::new(),
+            offer: None,
+            accounts: None,
             renaming_space: None,
             groups: Vec::new(),
             renaming_group: None,
@@ -1661,6 +1670,38 @@ impl App {
                 }
                 return self.show_settings(i, "", "extensions", false);
             }
+            if let Some(q) = rest.strip_prefix("passwords") {
+                let find = q.strip_prefix("?q=").map(|f| crate::url::percent_decode(&f.replace('+', " "))).unwrap_or_default();
+                return self.show_passwords(i, &find, push);
+            }
+            if let Some(q) = rest.strip_prefix("pw?") {
+                let mut site = String::new();
+                let mut user = String::new();
+                for kv in q.split('&') {
+                    match kv.split_once('=') {
+                        Some(("s", v)) => site = crate::url::percent_decode(v),
+                        Some(("u", v)) => user = crate::url::percent_decode(v),
+                        _ => {}
+                    }
+                }
+                if q.starts_with("copy") {
+                    match passwords::password(&site, &user) {
+                        Some(pw) => {
+                            self.copy(&pw);
+                            self.say("password copied");
+                        }
+                        None => self.say("Windows has no password kept for that"),
+                    }
+                } else if q.starts_with("forget") {
+                    passwords::forget(&site, &user);
+                    self.say("forgotten");
+                } else if q.starts_with("chromium") {
+                    // COREWEBVIEW2_BROWSING_DATA_KINDS_PASSWORD_AUTOSAVE
+                    self.ext_job(full::ExtJob::Clear(1 << 11));
+                    self.say("Chromium's passwords are forgotten");
+                }
+                return self.show_passwords(i, "", false);
+            }
             if rest == "clearhistory" {
                 places::clear_history();
                 self.say("history cleared");
@@ -2079,7 +2120,7 @@ impl App {
     /// Returns true when the key was used.
     fn key(&mut self, vk: VIRTUAL_KEY, m: Mods) -> bool {
         let Mods { ctrl, shift, alt } = m;
-        if vk == VK_ESCAPE && (self.menu_escape() || (self.find.is_none() && !self.addr_focused && self.close_peek())) {
+        if vk == VK_ESCAPE && (self.accounts.take().is_some() || self.menu_escape() || (self.find.is_none() && !self.addr_focused && self.close_peek())) {
             return true;
         }
         if self.pick_key(vk) || (self.addr_focused && self.address_key(vk)) || (!self.addr_focused && self.find_key(vk, m)) {
@@ -2089,6 +2130,11 @@ impl App {
             match vk {
                 VK_N => {
                     self.split_new();
+                    return true;
+                }
+                VK_L => {
+                    let c = self.cur;
+                    self.show_passwords(c, "", true);
                     return true;
                 }
                 VK_LEFT | VK_RIGHT if self.switch_pane() => return true,
@@ -2253,7 +2299,7 @@ impl App {
         if self.edge_reveal(x) {
             self.render();
         }
-        if self.menu_hover(x, y) || (self.in_page(x, y) && self.pick_hover(x, y)) || self.hover_menu(x, y) || self.drag_field(x, y) {
+        if self.menu_hover(x, y) || self.accounts_hover(x, y) || (self.in_page(x, y) && self.pick_hover(x, y)) || self.hover_menu(x, y) || self.drag_field(x, y) {
             return self.render();
         }
         self.over = self.control_at(x, y).map(|(_, c, _)| c.typed());
@@ -2275,7 +2321,7 @@ impl App {
         self.mouse_move(x, y);
         let (t, lx, ly) = self.last_click;
         let double = t.elapsed().as_millis() < unsafe { GetDoubleClickTime() } as u128 && (x - lx).abs() + (y - ly).abs() < 8.0;
-        if self.menu_click(x, y) || (self.in_page(x, y) && self.pick_click()) {
+        if self.menu_click(x, y) || self.accounts_click(x, y) || (self.in_page(x, y) && self.pick_click()) {
             return self.render();
         }
         // a click beside a peek puts it away
@@ -2301,6 +2347,8 @@ impl App {
             }
             Hit::Engine => self.toggle_engine(),
             Hit::Space(n) => self.go_space(n),
+            Hit::OfferKeep => self.answer_offer(true),
+            Hit::OfferNever => self.answer_offer(false),
             Hit::Group(g) => self.fold_group(g),
             Hit::Playing(i) => self.pick_tab(i),
             Hit::NewSpace => self.new_space(),
@@ -2461,8 +2509,10 @@ impl App {
         self.draw_column();
         self.draw_tab_drag();
         self.draw_notes();
+        self.draw_offer();
         self.draw_address();
         self.draw_menu();
+        self.draw_accounts();
         self.draw_tab_menu();
         if std::env::var_os("HAYATE_FRAMES").is_some() {
             eprintln!("frame {:.2} ms (page {:.2})", t0.elapsed().as_secs_f64() * 1000.0, t1.as_secs_f64() * 1000.0);

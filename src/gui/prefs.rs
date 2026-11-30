@@ -68,6 +68,8 @@ pub struct Prefs {
     pub block_ads: bool,
     pub clean_links: bool,
     pub gpc: bool,
+    /// offer to keep passwords, in both engines
+    pub passwords: bool,
     /// percent
     pub zoom: u32,
 }
@@ -117,6 +119,7 @@ impl Default for Prefs {
             block_ads: true,
             clean_links: true,
             gpc: true,
+            passwords: true,
             zoom: 100,
         }
     }
@@ -233,6 +236,7 @@ impl Prefs {
             "block_ads" => self.block_ads,
             "clean_links" => self.clean_links,
             "gpc" => self.gpc,
+            "passwords" => self.passwords,
             _ => return None,
         })
     }
@@ -310,6 +314,7 @@ impl Prefs {
                     "block_ads" => &mut self.block_ads,
                     "clean_links" => &mut self.clean_links,
                     "gpc" => &mut self.gpc,
+                    "passwords" => &mut self.passwords,
                     _ => return false,
                 };
                 *slot = b;

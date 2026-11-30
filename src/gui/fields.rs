@@ -116,7 +116,7 @@ impl App {
     }
 
     /// The box in use: its number in the page's list, what it looks like and where it is.
-    fn box_of(&self, node: u32) -> Option<(u32, Field, Rect)> {
+    pub(super) fn box_of(&self, node: u32) -> Option<(u32, Field, Rect)> {
         let dl = self.tab().dl.as_ref()?;
         let i = dl.fields.iter().position(|f| f.node == node)? as u32;
         let r = dl.items.iter().find_map(|it| match it {
@@ -303,6 +303,11 @@ impl App {
         if self.focused_here().is_none_or(|f| f.node != node) {
             self.focus_node(node);
         }
+        // a sign-in box offers the accounts kept for the site, also when the page put
+        // the caret there itself
+        if c != Control::Area && self.accounts.is_none() {
+            self.offer_accounts(node);
+        }
         self.addr_focused = false;
         let (px, py) = self.on_page(x, y);
         let at = self.char_at(px, py);
@@ -487,7 +492,11 @@ impl App {
             }
             Control::Button => self.say("that button needs the full engine: ctrl+shift+e"),
             Control::File => self.say("sending files needs the full engine: ctrl+shift+e"),
-            Control::Text | Control::Password | Control::Area => self.focus_node(node),
+            Control::Text | Control::Password => {
+                self.focus_node(node);
+                self.offer_accounts(node);
+            }
+            Control::Area => self.focus_node(node),
             Control::Hidden => {}
         }
     }
@@ -541,6 +550,9 @@ impl App {
         let from = doc.url.host.clone();
         let c = self.cur;
         self.focus = None;
+        if prefs::get().passwords {
+            self.note_login(f);
+        }
         self.open(c, load::Request { url: out.url, body: out.body, from }, true);
     }
 

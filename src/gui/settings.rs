@@ -89,6 +89,7 @@ fn sections() -> Vec<(&'static str, &'static str, Vec<Row>)> {
                 row("block_ads", "Block ads and trackers", "Stopped before they load, in both engines", Kind::Switch),
                 row("clean_links", "Remove click trackers from links", "Takes codes like utm_source, gclid and fbclid out of addresses", Kind::Switch),
                 row("gpc", "Tell sites not to sell or share your data", "Sends Global Privacy Control with every page", Kind::Switch),
+                row("passwords", "Offer to keep passwords", "After you sign in. Ctrl+Alt+L lists the ones kept", Kind::Switch),
             ],
         ),
     ]
@@ -119,6 +120,7 @@ fn glyph(key: &str) -> char {
         "smooth" => '\u{E8CB}',
         "block_ads" => '\u{E72E}',
         "gpc" => '\u{E8D7}',
+        "passwords" => '\u{E8D7}',
         "cookies" => '\u{E77B}',
         "import" => '\u{E896}',
         "extensions" | "extension" => '\u{EA86}',
@@ -145,6 +147,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Tab, Ctrl+1 to 9", "next tab, a tab by number"),
     ("Ctrl+Shift+[ and ]", "the tab before, the tab after"),
     ("Ctrl+Alt+N", "a new tab side by side with this page"),
+    ("Ctrl+Alt+L", "the passwords kept"),
     ("Alt+1 to 9", "go to another space"),
     ("Ctrl+Alt+Left and Right", "from one page of a pair to the other"),
     ("Ctrl+S", "put the column of tabs away, or bring it back"),

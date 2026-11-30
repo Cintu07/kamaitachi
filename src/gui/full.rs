@@ -158,6 +158,12 @@ pub fn wire(ctl: &ICoreWebView2Controller, tab: u64, env: Option<ICoreWebView2En
     let wv = unsafe { ctl.CoreWebView2()? };
     let mut tok = 0i64;
     unsafe {
+        // Chromium offers to save a sign-in and fills it next time, in its own profile
+        if let Ok(s4) = wv.Settings().and_then(|s| s.cast::<ICoreWebView2Settings4>()) {
+            let on = super::prefs::get().passwords;
+            let _ = s4.SetIsPasswordAutosaveEnabled(on);
+            let _ = s4.SetIsGeneralAutofillEnabled(on);
+        }
         // the blocker sees every request before it leaves
         wv.AddWebResourceRequestedFilter(windows::core::w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
         wv.add_WebResourceRequested(
@@ -412,6 +418,8 @@ pub enum ExtJob {
     Remove(String),
     Enable(String, bool),
     List,
+    /// forget what Chromium keeps of these kinds (COREWEBVIEW2_BROWSING_DATA_KINDS)
+    Clear(i32),
 }
 
 #[derive(Clone, Debug)]
@@ -480,6 +488,16 @@ fn run_ext(p: ICoreWebView2Profile7, mut jobs: Vec<ExtJob>) {
                     })),
                 )
             }
+            ExtJob::Clear(kinds) => match p.cast::<ICoreWebView2Profile2>() {
+                Ok(p2) => p2.ClearBrowsingData(
+                    COREWEBVIEW2_BROWSING_DATA_KINDS(kinds),
+                    &ClearBrowsingDataCompletedHandler::create(Box::new(move |_| {
+                        run_ext(next, jobs);
+                        Ok(())
+                    })),
+                ),
+                Err(e) => Err(e),
+            },
             ExtJob::List => p.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |r, l| {
                 push(Ev::ExtList(r.ok().map(|_| ext_list(l).iter().map(ext_info).collect())));
                 run_ext(next, jobs);
