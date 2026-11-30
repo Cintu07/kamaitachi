@@ -120,6 +120,7 @@ fn glyph(key: &str) -> char {
         "block_ads" => '\u{E72E}',
         "gpc" => '\u{E8D7}',
         "cookies" => '\u{E77B}',
+        "import" => '\u{E896}',
         // sections
         "look" => '\u{E790}',
         "tabs" => '\u{E8A9}',
@@ -270,6 +271,14 @@ pub(super) fn html(find: &str, section: &str) -> String {
         for (k, d) in keys {
             let d = d[..1].to_uppercase() + &d[1..];
             body.push_str(&line("keys", &d, "", &format!("<span class=k>{}</span>", esc(k))));
+        }
+        body.push_str("</div>");
+    }
+    let from = super::import::found();
+    if !from.is_empty() && ((q.is_empty() && section == "browsing") || (!q.is_empty() && matches("import bring bookmarks chrome edge brave opera vivaldi", ""))) {
+        body.push_str("<h2>From another browser</h2><div class=card>");
+        for b in from {
+            body.push_str(&line("import", &format!("Bookmarks from {b}"), "All of its profiles, without the folders. Ones you already have are skipped", &format!("<a class=btn href=\"https://kamaitachi.local/import?from={b}\">Bring them in</a>")));
         }
         body.push_str("</div>");
     }

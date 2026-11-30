@@ -17,6 +17,7 @@ mod prefs;
 mod settings;
 mod shell;
 mod sitecard;
+mod import;
 mod spaces;
 mod split;
 mod tabs;
@@ -1565,6 +1566,16 @@ impl App {
                     self.say("it will show again next time the page loads");
                 }
                 return self.show_hidden_page(i, &host);
+            }
+            if let Some(from) = rest.strip_prefix("import?from=") {
+                let from = crate::url::percent_decode(from);
+                let n = places::add_marks(import::bookmarks(&from));
+                self.say(&match n {
+                    0 => format!("nothing new in {from}'s bookmarks"),
+                    1 => format!("1 bookmark brought in from {from}"),
+                    n => format!("{n} bookmarks brought in from {from}"),
+                });
+                return self.show_place(i, "bookmarks", "", false);
             }
             if rest == "clearhistory" {
                 places::clear_history();

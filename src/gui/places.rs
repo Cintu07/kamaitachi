@@ -130,6 +130,24 @@ pub(super) fn toggle_mark(url: &str, title: &str) -> bool {
     on
 }
 
+/// Keeps bookmarks brought in from elsewhere, skipping addresses already kept. Returns
+/// how many were new.
+pub(super) fn add_marks(v: Vec<(String, String)>) -> usize {
+    let n = with(|p| {
+        let mut n = 0;
+        for (u, t) in v {
+            if !p.marks.iter().any(|m| m.0 == u) {
+                p.marks.push((u, clean(&t)));
+                n += 1;
+            }
+        }
+        n
+    });
+    let text: String = with(|p| p.marks.iter().map(|(u, t)| format!("{u}\t{t}\n")).collect());
+    let _ = std::fs::write(file("bookmarks.txt"), text);
+    n
+}
+
 fn words_in(q: &str, url: &str, title: &str) -> bool {
     let hay = format!("{} {}", url.trim_start_matches("https://"), title).to_lowercase();
     q.split_whitespace().all(|w| hay.contains(&w.to_lowercase()))
