@@ -403,7 +403,7 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
     unsafe {
         // the full engine needs a single-threaded apartment on this thread
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        if std::env::var_os("HAYATE_SHOT").is_some() {
+        if testing() {
             test_profile();
         }
         prefs::load();
@@ -436,14 +436,22 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             });
         // the gpu path presents with a flip swap chain and needs no gdi surface
         let ex = if paint::wanted() == "cpu" { WINDOW_EX_STYLE(0) } else { WS_EX_NOREDIRECTIONBITMAP };
+        // a test window is really shown, so Windows draws its part of it, but far off
+        // screen, with no taskbar button, and it never takes the keyboard
+        let offscreen = std::env::var_os("HAYATE_OFFSCREEN").is_some();
+        let ex = if offscreen { ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else { ex };
         let hwnd = CreateWindowExW(ex, class, w!("New tab"), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, None, None, Some(inst.into()), None).map_err(|e| e.to_string())?;
         let memlog = std::env::var("HAYATE_MEMLOG").is_ok();
         if memlog {
             eprintln!("mem: window {:.1}", private_mb());
         }
-        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        window::frame(hwnd);
         let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
-        let (px, py) = if std::env::var("HAYATE_SHOT").is_ok() { (-32000, -32000) } else { (60, 40) };
+        let (px, py) = match () {
+            _ if std::env::var_os("HAYATE_SHOT").is_some() => (-32000, -32000),
+            _ if offscreen => (-9000, 0),
+            _ => (60, 40),
+        };
         let _ = SetWindowPos(hwnd, None, px, py, (ww as f32 * scale) as i32, (wh as f32 * scale) as i32, SWP_NOZORDER | SWP_NOACTIVATE);
         let gpu = Painter::new(hwnd).map_err(|e| format!("direct3d: {e}"))?;
         if memlog {
@@ -553,7 +561,7 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
         SetTimer(Some(hwnd), 6, 60_000, None);
         // test shots render into a window that is never shown, off every screen
         if app.shot.is_none() {
-            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = ShowWindow(hwnd, if offscreen { SW_SHOWNOACTIVATE } else { SW_SHOW });
         }
         windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
 
@@ -828,7 +836,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     }
 }
 
-/// Points a test render at a profile of its own in %TEMP%, so nothing it does (cookies,
+/// Whether this is a test run: a hidden render, or a real window kept off screen.
+fn testing() -> bool {
+    std::env::var_os("HAYATE_SHOT").is_some() || std::env::var_os("HAYATE_OFFSCREEN").is_some()
+}
+
+/// Points a test run at a profile of its own in %TEMP%, so nothing it does (cookies,
 /// sites it learns need Chromium, hidden boxes, counts) lands in the real one. It keeps
 /// reading the real filter lists, which are slow to download. This runs before any
 /// other thread exists, and Windows guards its environment block with a lock anyway.
@@ -839,6 +852,7 @@ fn test_profile() {
     // downloads go to the test profile's own folder, not yours
     unsafe {
         std::env::set_var("APPDATA", &test);
+        std::env::set_var("LOCALAPPDATA", test.join("local"));
         std::env::set_var("USERPROFILE", &test);
     }
 }

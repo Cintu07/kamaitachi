@@ -16,7 +16,7 @@ use windows::Win32::Security::Credentials::{CredDeleteW, CredEnumerateW, CredFre
 /// What every kept password's name starts with. Test renders keep theirs apart, so
 /// they never touch the ones you kept.
 fn prefix() -> &'static str {
-    if std::env::var_os("HAYATE_SHOT").is_some() { "kamaitachi-test:" } else { "kamaitachi:" }
+    if super::testing() { "kamaitachi-test:" } else { "kamaitachi:" }
 }
 
 /// A sign-in that may be kept: where, who, and the password.

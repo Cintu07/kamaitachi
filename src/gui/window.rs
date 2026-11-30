@@ -23,6 +23,18 @@ unsafe fn border(hwnd: HWND) -> i32 {
     }
 }
 
+/// Has Windows work out the window's frame again. Without the title bar the window also
+/// gives up WS_SYSMENU: with glass on, the frame reaches under the whole window, and
+/// Windows would draw its own three buttons there, showing through behind ours.
+pub(super) fn frame(hwnd: HWND) {
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let menu = WS_SYSMENU.0 as isize;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, if prefs::get().title_bar { style | menu } else { style & !menu });
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
 /// WM_NCCALCSIZE: the client area takes the title bar's place. Returns None to let
 /// Windows answer.
 pub(super) unsafe fn calc_size(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {

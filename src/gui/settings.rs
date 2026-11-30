@@ -415,9 +415,7 @@ impl App {
     /// Puts the settings into effect.
     pub(super) fn apply_prefs(&mut self) {
         let p = prefs::get();
-        unsafe {
-            let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
+        super::window::frame(self.hwnd);
         skin::refresh();
         crate::url::set_search(SEARCH[p.search].1);
         crate::web::block::set_on(p.block_ads);
