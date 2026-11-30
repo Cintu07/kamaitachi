@@ -32,6 +32,12 @@ pub(super) enum Act {
     SplitWith,
     Unsplit,
     MoveTo(usize),
+    JoinGroup(u32),
+    NewGroup,
+    LeaveGroup,
+    NameGroup,
+    Ungroup,
+    CloseGroup,
     NewSpace,
     RenameSpace,
     DeleteSpace,
@@ -40,6 +46,7 @@ pub(super) enum Act {
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum Target {
     Tab(u64),
+    Group(u32),
     Space(usize),
     Link(String),
 }
@@ -84,6 +91,7 @@ impl App {
         let target = match self.hover {
             Hit::Tab(i) | Hit::Close(i) | Hit::Mute(i) => Target::Tab(self.tabs[i].id),
             Hit::Space(n) => Target::Space(n),
+            Hit::Group(g) => Target::Group(g),
             _ => match self.hover_link.clone().filter(|l| !l.starts_with(layout::PRESS)) {
                 Some(l) => Target::Link(l),
                 None => return false,
@@ -106,6 +114,11 @@ impl App {
                     v.push(("Side by side with this tab", Act::SplitWith));
                 }
                 v.push(("Rename", Act::Rename));
+                if t.group.is_some() {
+                    v.push(("Take out of the group", Act::LeaveGroup));
+                } else if !t.pinned {
+                    v.push(("Add to a new group", Act::NewGroup));
+                }
                 let host = t.host();
                 if !host.is_empty() && host != "kamaitachi.local" {
                     if crate::web::sites::has(&host, "awake") {
@@ -121,6 +134,11 @@ impl App {
                 }
                 v.extend([("Bookmark", Act::Bookmark), ("Copy address", Act::CopyAddress), ("Close", Act::Close), ("Close other tabs", Act::CloseOthers)]);
                 let mut v: Vec<(String, Act)> = v.into_iter().map(|(a, b)| (a.to_string(), b)).collect();
+                if t.group.is_none() && !t.pinned {
+                    let at = v.iter().position(|x| x.1 == Act::NewGroup).map_or(v.len(), |p| p + 1);
+                    let joins: Vec<(String, Act)> = self.groups.iter().take(4).map(|g| (format!("Add to {}", g.name), Act::JoinGroup(g.id))).collect();
+                    v.splice(at..at, joins);
+                }
                 // the other spaces, before closing, so the menu reads: what it is, where it goes, its end
                 let at = v.len() - 2;
                 let sp = t.space;
@@ -128,6 +146,7 @@ impl App {
                 v.splice(at..at, moves);
                 v
             }
+            Target::Group(_) => vec![("Name this group".to_string(), Act::NameGroup), ("Ungroup".to_string(), Act::Ungroup), ("Close the group's tabs".to_string(), Act::CloseGroup)],
             Target::Space(_) => {
                 let mut v = vec![("Rename this space".to_string(), Act::RenameSpace)];
                 if self.spaces.len() > 1 {
@@ -184,6 +203,12 @@ impl App {
                 Act::CopyLink => self.copy(url),
                 _ => {}
             },
+            Target::Group(g) => match act {
+                Act::NameGroup => self.rename_group(*g),
+                Act::Ungroup => self.ungroup(*g),
+                Act::CloseGroup => self.close_group(*g),
+                _ => {}
+            },
             Target::Space(n) => match act {
                 Act::RenameSpace => self.rename_space(*n),
                 Act::DeleteSpace => self.delete_space(*n),
@@ -193,6 +218,9 @@ impl App {
                 let Some(i) = self.index_of(*id) else { return };
                 match act {
                     Act::MoveTo(n) => self.move_to_space(i, n),
+                    Act::JoinGroup(g) => self.join_group(i, g),
+                    Act::NewGroup => self.new_group(i),
+                    Act::LeaveGroup => self.leave_group(i),
                     Act::NewSpace => {
                         let n = self.add_space();
                         self.move_to_space(i, n);

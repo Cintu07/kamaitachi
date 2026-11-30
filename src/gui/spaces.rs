@@ -203,16 +203,21 @@ impl App {
     }
 }
 
-/// Reads the first field of a session line: p for pinned, @N for its space, then how far
-/// down it was. Lines from before spaces have no @.
-pub(super) fn session_flags(a: &str) -> (bool, usize, f32) {
+/// Reads the first field of a session line: p for pinned, @N: for its space, gN: for its
+/// group, then how far down it was. Lines from before spaces have no @, and from before
+/// groups no g.
+pub(super) fn session_flags(a: &str) -> (bool, usize, Option<u32>, f32) {
     let pinned = a.starts_with('p');
     let a = a.trim_start_matches('p');
-    let (space, scroll) = match a.strip_prefix('@').and_then(|r| r.split_once(':')) {
+    let (space, a) = match a.strip_prefix('@').and_then(|r| r.split_once(':')) {
         Some((n, s)) => (n.parse().unwrap_or(0), s),
         None => (0, a),
     };
-    (pinned, space, scroll.parse().unwrap_or(0.0))
+    let (group, a) = match a.strip_prefix('g').and_then(|r| r.split_once(':')) {
+        Some((n, s)) => (n.parse().ok(), s),
+        None => (None, a),
+    };
+    (pinned, space, group, a.parse().unwrap_or(0.0))
 }
 
 #[cfg(test)]
@@ -221,9 +226,11 @@ mod tests {
 
     #[test]
     fn session_lines_old_and_new() {
-        assert_eq!(session_flags("120"), (false, 0, 120.0));
-        assert_eq!(session_flags("p40"), (true, 0, 40.0));
-        assert_eq!(session_flags("p@2:40"), (true, 2, 40.0));
-        assert_eq!(session_flags("@1:0"), (false, 1, 0.0));
+        assert_eq!(session_flags("120"), (false, 0, None, 120.0));
+        assert_eq!(session_flags("p40"), (true, 0, None, 40.0));
+        assert_eq!(session_flags("p@2:40"), (true, 2, None, 40.0));
+        assert_eq!(session_flags("@1:0"), (false, 1, None, 0.0));
+        assert_eq!(session_flags("@1:g3:50"), (false, 1, Some(3), 50.0));
+        assert_eq!(session_flags("g7:0"), (false, 0, Some(7), 0.0));
     }
 }

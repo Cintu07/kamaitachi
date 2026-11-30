@@ -6,6 +6,7 @@
 pub mod brush;
 mod drive;
 mod fields;
+mod groups;
 mod find;
 mod menu;
 mod motion;
@@ -157,6 +158,8 @@ struct Tab {
     space: usize,
     /// its page is making sound
     playing: bool,
+    /// the group it is in
+    group: Option<u32>,
 }
 
 impl Tab {
@@ -195,6 +198,7 @@ impl Tab {
             name: None,
             space: 0,
             playing: false,
+            group: None,
         }
     }
 
@@ -212,6 +216,8 @@ impl Tab {
 enum Hit {
     None,
     Divider,
+    /// a tab group's heading in the column
+    Group(u32),
     /// a tab playing out of sight, at the column's foot
     Playing(usize),
     Space(usize),
@@ -263,6 +269,9 @@ struct App {
     tab_drag: Option<drag::TabDrag>,
     /// the space being named in the address field
     renaming_space: Option<usize>,
+    groups: Vec<groups::Group>,
+    /// the group being named in the address field
+    renaming_group: Option<u32>,
     /// the space the window's caption was last coloured for
     caption_space: usize,
     dragging_split: bool,
@@ -433,6 +442,8 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             spaces: spaces::load(),
             tab_drag: None,
             renaming_space: None,
+            groups: Vec::new(),
+            renaming_group: None,
             caption_space: 0,
             hover_link: None,
             hits: Vec::new(),
@@ -633,7 +644,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 if (lp.0 & 0xFFFF) as u32 == HTCLIENT {
                     let c = if app.over == Some(true) {
                         IDC_IBEAM
-                    } else if app.over == Some(false) || app.hover_link.is_some() || matches!(app.hover, Hit::Tab(_) | Hit::Close(_) | Hit::NewTab | Hit::Back | Hit::Fwd | Hit::Reload | Hit::Engine | Hit::Settings | Hit::Mute(_) | Hit::Suggest(_) | Hit::Star | Hit::Page(_) | Hit::Space(_) | Hit::NewSpace | Hit::Playing(_)) {
+                    } else if app.over == Some(false) || app.hover_link.is_some() || matches!(app.hover, Hit::Tab(_) | Hit::Close(_) | Hit::NewTab | Hit::Back | Hit::Fwd | Hit::Reload | Hit::Engine | Hit::Settings | Hit::Mute(_) | Hit::Suggest(_) | Hit::Star | Hit::Page(_) | Hit::Space(_) | Hit::NewSpace | Hit::Playing(_) | Hit::Group(_)) {
                         IDC_HAND
                     } else if app.hover == Hit::Divider || app.dragging_split {
                         IDC_SIZEWE
@@ -1065,6 +1076,7 @@ impl App {
             self.motion.ghosts.push(motion::Ghost { title: t.label().to_string(), letter: shell::letter_of(t), after, at: Instant::now() });
         }
         self.tabs.remove(i);
+        self.tidy_groups();
         if self.tabs.is_empty() {
             if !prefs::get().keep_window && self.shot.is_none() {
                 // the last tab closed: so does the window, as in other browsers
@@ -1901,6 +1913,7 @@ impl App {
         self.blur();
         self.renaming = None;
         self.renaming_space = None;
+        self.renaming_group = None;
         self.edit = Edit::new(&shown);
         self.edit.select_all();
         if !self.addr_focused {
@@ -2229,6 +2242,7 @@ impl App {
             }
             Hit::Engine => self.toggle_engine(),
             Hit::Space(n) => self.go_space(n),
+            Hit::Group(g) => self.fold_group(g),
             Hit::Playing(i) => self.pick_tab(i),
             Hit::NewSpace => self.new_space(),
             Hit::Settings => {

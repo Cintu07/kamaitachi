@@ -337,7 +337,22 @@ impl App {
         if self.col_scroll == 0 {
             draw_ghosts(self, 0, &mut ry);
         }
+        let mut last_group = None;
         for &i in rows.iter().skip(self.col_scroll) {
+            let group = self.tabs[i].group;
+            if group != last_group {
+                last_group = group;
+                if let Some(g) = group {
+                    if ry + stride > bottom {
+                        break;
+                    }
+                    self.draw_group_heading(g, Rect::new(x0 + PAD, ry, w - 2.0 * PAD, rh));
+                    ry += stride;
+                }
+            }
+            if self.folded(i) {
+                continue;
+            }
             let grown = self.motion.grown(self.tabs[i].id);
             let row_s = stride * grown.min(1.0);
             if ry + row_s > bottom {
@@ -349,6 +364,11 @@ impl App {
             self.hits.push((full_r, Hit::Tab(i)));
             let give = self.give_of(Hit::Tab(i));
             let r = design::give(full_r, give);
+            if let Some(g) = group {
+                // a group's tabs carry its colour down their left edge
+                let c = self.group_colour(g);
+                self.rect(Rect::new(r.x + 2.0, r.y + 6.0, 2.0, (r.h - 12.0).max(0.0)), c, 1.0);
+            }
             // what fades in with the row as it opens
             let fa = ((grown - 0.4) / 0.6).clamp(0.0, 1.0);
             let cur = i == self.cur;
@@ -577,7 +597,7 @@ impl App {
 
     /// What the field offers under what was typed.
     pub(super) fn suggestions(&self) -> Vec<Suggest> {
-        if self.renaming.is_some() || self.renaming_space.is_some() {
+        if self.naming() {
             return Vec::new();
         }
         let q = self.edit.text();
@@ -643,7 +663,9 @@ impl App {
             self.rect(Rect::new(tx + a, ty, z - a, th), [ac[0], ac[1], ac[2], 60], 3.0);
         }
         let text_y = r.y + (FIELD_H - FIELD_TEXT * 1.33) / 2.0;
-        let hint = if self.renaming_space.is_some() {
+        let hint = if self.renaming_group.is_some() {
+            "Name this group"
+        } else if self.renaming_space.is_some() {
             "Name this space"
         } else if self.renaming.is_some() { "Name this tab, or leave it empty for the page's title" } else { "Search or type an address" };
         if shown.is_empty() {
@@ -693,7 +715,7 @@ impl App {
         match vk {
             VK_DOWN if n > 0 => self.addr_pick = (self.addr_pick + 1).min(n - 1),
             VK_UP => self.addr_pick = self.addr_pick.saturating_sub(1),
-            VK_RETURN if self.renaming.is_some() || self.renaming_space.is_some() => self.finish_rename(),
+            VK_RETURN if self.naming() => self.finish_rename(),
             VK_RETURN => self.take_suggestion(self.addr_pick),
             VK_ESCAPE => self.addr_focused = false,
             _ => return false,

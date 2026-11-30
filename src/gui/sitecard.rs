@@ -4,6 +4,11 @@
 use super::*;
 
 impl App {
+    /// Whether the address field is naming something rather than going somewhere.
+    pub(super) fn naming(&self) -> bool {
+        self.renaming.is_some() || self.renaming_space.is_some() || self.renaming_group.is_some()
+    }
+
     // ---- naming a tab ----
 
     /// Opens the address field to name tab `i`, with its name or title in it.
@@ -21,6 +26,9 @@ impl App {
     pub(super) fn finish_rename(&mut self) {
         if self.renaming_space.is_some() {
             return self.finish_space_name();
+        }
+        if self.renaming_group.is_some() {
+            return self.finish_group_name();
         }
         let Some(id) = self.renaming.take() else { return };
         let name = self.edit.text().trim().to_string();

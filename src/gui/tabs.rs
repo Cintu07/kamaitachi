@@ -43,11 +43,16 @@ impl App {
             let at = t.restore.filter(|_| t.asleep).unwrap_or(t.scroll);
             let name = t.name.as_deref().map(|n| format!("\t{}", n.replace(['\t', '\n'], " "))).unwrap_or_default();
             let space = if t.space > 0 { format!("@{}:", t.space) } else { String::new() };
+            let space = match t.group {
+                Some(g) => format!("{space}g{g}:"),
+                None => space,
+            };
             out.push_str(&format!("{}{space}{:.0}\t{}{name}\n", if t.pinned { "p" } else { "" }, at, if t.url.is_empty() { START } else { &t.url }));
         }
         if let Some(l) = self.split_line() {
             out.push_str(&l);
         }
+        out.push_str(&self.group_lines());
         let _ = std::fs::write(session_file(), out);
     }
 
@@ -65,6 +70,10 @@ impl App {
                 self.restore_split(line);
                 continue;
             }
+            if a == "group" {
+                self.restore_group(line);
+                continue;
+            }
             let id = self.next_id;
             self.next_id += 1;
             let mut t = Tab::new(id);
@@ -72,8 +81,9 @@ impl App {
             t.name = name.filter(|n| !n.is_empty());
             t.url = b.to_string();
             t.title = if b == START { "New tab".into() } else { host_of(b).trim_start_matches("www.").to_string() };
-            let (pinned, space, scroll) = super::spaces::session_flags(a);
+            let (pinned, space, group, scroll) = super::spaces::session_flags(a);
             t.pinned = pinned;
+            t.group = group;
             t.space = space.min(self.spaces.len().saturating_sub(1));
             t.restore = Some(scroll);
             t.asleep = true;

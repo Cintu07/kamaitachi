@@ -136,8 +136,14 @@ impl App {
         let Some(i) = self.tabs.iter().position(|t| t.id == d.id) else { return true };
         match at {
             Drop::Column { before, pinned, .. } => {
+                // dropped among a group's tabs, it joins the group; elsewhere it leaves
+                let group = before.and_then(|j| self.tabs[j].group).filter(|_| !pinned);
                 let before = before.map(|j| self.tabs[j].id);
                 self.move_tab(i, before, pinned);
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == d.id) {
+                    t.group = group;
+                }
+                self.tidy_groups();
             }
             Drop::Space(n) => self.move_to_space(i, n),
             Drop::Page => {
@@ -155,7 +161,7 @@ impl App {
 
     /// Puts tab `i` before the tab with id `before`, or at the end of its group, pinned or
     /// not. Pinned tabs stay at the front of the list.
-    fn move_tab(&mut self, i: usize, before: Option<u64>, pinned: bool) {
+    pub(super) fn move_tab(&mut self, i: usize, before: Option<u64>, pinned: bool) {
         let cur_id = self.tabs[self.cur].id;
         let mut t = self.tabs.remove(i);
         t.pinned = pinned;
