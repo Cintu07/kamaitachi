@@ -142,6 +142,8 @@ const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+T", "open the last closed tab again"),
     ("Ctrl+Tab, Ctrl+1 to 9", "next tab, a tab by number"),
     ("Ctrl+Shift+[ and ]", "the tab before, the tab after"),
+    ("Ctrl+Alt+N", "a new tab side by side with this page"),
+    ("Ctrl+Alt+Left and Right", "from one page of a pair to the other"),
     ("Ctrl+S", "put the column of tabs away, or bring it back"),
     ("Ctrl+Shift+E", "this site in the other engine"),
     ("Ctrl+Shift+H", "hide a box on this site for good"),

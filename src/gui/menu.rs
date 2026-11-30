@@ -29,6 +29,8 @@ pub(super) enum Act {
     LetSleep,
     AllowAds,
     BlockAds,
+    SplitWith,
+    Unsplit,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -79,6 +81,11 @@ impl App {
                 }
                 if i != self.cur && !t.full_mode && t.page.is_some() {
                     v.push(("Let it sleep", Act::Sleep));
+                }
+                if self.pane_of(i).is_some() {
+                    v.push(("Separate the pair", Act::Unsplit));
+                } else if i != self.cur && !t.peek {
+                    v.push(("Side by side with this tab", Act::SplitWith));
                 }
                 v.push(("Rename", Act::Rename));
                 let host = t.host();
@@ -180,6 +187,8 @@ impl App {
                     }
                     Act::Close => self.close_tab(i),
                     Act::Rename => self.start_rename(i),
+                    Act::SplitWith => self.split_with(i),
+                    Act::Unsplit => self.unsplit(),
                     Act::KeepAwake | Act::LetSleep => {
                         let on = act == Act::KeepAwake;
                         crate::web::sites::set(&self.tabs[i].host(), "awake", on);
@@ -317,7 +326,7 @@ impl App {
         let bg = self.tab().dl.as_ref().map_or(sk().field, |d| d.bg);
         self.draw_card(bg);
         self.draw_page();
-        self.draw_card_edges();
+        self.draw_card_edges(false);
         let b = self.page_box();
         let r = if prefs::get().card { 10.0 } else { 0.0 };
         let t = motion::part(self.motion.peek, motion::PANEL_MS * 1.4);

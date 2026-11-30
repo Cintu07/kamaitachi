@@ -62,8 +62,13 @@ impl App {
         }
     }
 
-    /// Where the page goes, in window css px.
+    /// Where the page in front goes, in window css px.
     pub(super) fn page_box(&self) -> Rect {
+        self.page_box_for(self.cur)
+    }
+
+    /// Where tab `i`'s page goes when it is shown: the whole card, or its side of a pair.
+    pub(super) fn page_box_for(&self, i: usize) -> Rect {
         let p = prefs::get();
         let (w, h) = (self.w as f32 / self.scale, self.h as f32 / self.scale);
         let g = if p.card { CARD_GAP } else { 0.0 };
@@ -71,7 +76,11 @@ impl App {
         let x = if p.side == Side::Left && cw > 0.0 { cw } else { g };
         let right = if p.side == Side::Right && cw > 0.0 { w - cw } else { w - g };
         let b = Rect::new(x, g, (right - x).max(1.0), (h - 2.0 * g).max(1.0));
-        if self.tabs.get(self.cur).is_some_and(|t| t.peek) {
+        if let (Some(right), Some(s)) = (self.pane_of(i), self.split.as_ref()) {
+            let lw = ((b.w - CARD_GAP) * s.part).round();
+            return if right { Rect::new(b.x + lw + CARD_GAP, b.y, b.w - CARD_GAP - lw, b.h) } else { Rect::new(b.x, b.y, lw, b.h) };
+        }
+        if self.tabs.get(i).is_some_and(|t| t.peek) {
             // a peek is a card inside the page's card, with room above it for its buttons
             let rise = (1.0 - motion::part(self.motion.peek, motion::PANEL_MS * 1.4)) * 24.0;
             let (mx, top) = ((b.w * 0.06).max(24.0), 52.0 + rise);
@@ -117,20 +126,21 @@ impl App {
     /// Rounds the card's corners and edges it with a hairline. Only the four corners are
     /// curves, and each is drawn clipped to its own square: a ring as large as the card
     /// would make the painter visit every pixel inside it.
-    pub(super) fn draw_card_edges(&mut self) {
-        if !prefs::get().card {
+    pub(super) fn draw_card_edges(&mut self, focused: bool) {
+        if !prefs::get().card && self.split.is_none() {
             return;
         }
         let (b, k, s) = (self.page_box(), self.scale, sk());
+        let edge = if focused { super::split::focus_line() } else { s.hairline };
         let r = CARD_RADIUS;
         let (x0, y0, x1, y1) = (b.x * k, b.y * k, (b.x + b.w) * k, (b.y + b.h) * k);
         let rk = r * k;
         let corners = [[x0, y0, x0 + rk, y0 + rk], [x1 - rk, y0, x1, y0 + rk], [x0, y1 - rk, x0 + rk, y1], [x1 - rk, y1 - rk, x1, y1]];
         self.gpu.round_corners(x0, y0, x1 - x0, y1 - y0, rk, s.frame);
         for clip in corners {
-            self.gpu.ring(x0, y0, x1 - x0, y1 - y0, 1.0, s.hairline, rk, clip);
+            self.gpu.ring(x0, y0, x1 - x0, y1 - y0, 1.0, edge, rk, clip);
         }
-        let line = s.hairline;
+        let line = edge;
         self.gpu.rect(x0 + rk, y0, x1 - x0 - 2.0 * rk, 1.0, line, 0.0, gpu::NO_CLIP);
         self.gpu.rect(x0 + rk, y1 - 1.0, x1 - x0 - 2.0 * rk, 1.0, line, 0.0, gpu::NO_CLIP);
         self.gpu.rect(x0, y0 + rk, 1.0, y1 - y0 - 2.0 * rk, line, 0.0, gpu::NO_CLIP);
@@ -263,6 +273,7 @@ impl App {
         let size = if p.roomy { TITLE_ROOMY } else { TITLE };
         let bottom = h - 46.0;
         let ctrl = self.ctrl_held && p.tab_numbers;
+        let paired = self.other_pane();
         let pins: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].pinned && self.shown(i)).collect();
         let rows: Vec<usize> = (0..self.tabs.len()).filter(|&i| !self.tabs[i].pinned && self.shown(i)).collect();
         // pinned tabs: tiles across the top, as many to a line as fit at 44 wide, at most four
@@ -332,6 +343,8 @@ impl App {
             let over = hover == Hit::Tab(i) || hover == Hit::Close(i) || hover == Hit::Mute(i);
             if cur {
                 self.rect(r, motion::fade(design::wash(), grown.min(1.0)), ROW_RADIUS);
+            } else if Some(i) == paired {
+                self.rect(r, design::tile_live(), ROW_RADIUS);
             } else if over {
                 self.rect(r, design::hover(), ROW_RADIUS);
             }

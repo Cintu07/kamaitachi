@@ -44,6 +44,9 @@ impl App {
             let name = t.name.as_deref().map(|n| format!("\t{}", n.replace(['\t', '\n'], " "))).unwrap_or_default();
             out.push_str(&format!("{}{:.0}\t{}{name}\n", if t.pinned { "p" } else { "" }, at, if t.url.is_empty() { START } else { &t.url }));
         }
+        if let Some(l) = self.split_line() {
+            out.push_str(&l);
+        }
         let _ = std::fs::write(session_file(), out);
     }
 
@@ -55,6 +58,10 @@ impl App {
             let Some((a, b)) = line.split_once('\t') else { continue };
             if a == "cur" {
                 cur = b.parse().unwrap_or(0);
+                continue;
+            }
+            if a == "split" {
+                self.restore_split(line);
                 continue;
             }
             let id = self.next_id;

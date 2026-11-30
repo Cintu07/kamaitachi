@@ -17,6 +17,7 @@ mod prefs;
 mod settings;
 mod shell;
 mod sitecard;
+mod split;
 mod tabs;
 mod welcome;
 pub mod full;
@@ -200,6 +201,7 @@ impl Tab {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     None,
+    Divider,
     Tab(usize),
     Close(usize),
     NewTab,
@@ -240,6 +242,9 @@ struct App {
     pressed: Option<Hit>,
     /// the tab being named in the address field
     renaming: Option<u64>,
+    /// two tabs side by side
+    split: Option<split::Split>,
+    dragging_split: bool,
     hover_link: Option<String>,
     hits: Vec<(Rect, Hit)>,
     /// the address being typed
@@ -402,6 +407,8 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             hover: Hit::None,
             pressed: None,
             renaming: None,
+            split: None,
+            dragging_split: false,
             hover_link: None,
             hits: Vec::new(),
             edit: Edit::default(),
@@ -603,6 +610,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         IDC_IBEAM
                     } else if app.over == Some(false) || app.hover_link.is_some() || matches!(app.hover, Hit::Tab(_) | Hit::Close(_) | Hit::NewTab | Hit::Back | Hit::Fwd | Hit::Reload | Hit::Engine | Hit::Settings | Hit::Mute(_) | Hit::Suggest(_) | Hit::Star | Hit::Page(_)) {
                         IDC_HAND
+                    } else if app.hover == Hit::Divider || app.dragging_split {
+                        IDC_SIZEWE
                     } else if app.hover == Hit::Addr {
                         IDC_IBEAM
                     } else {
@@ -625,6 +634,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_LBUTTONUP => {
+                app.end_split_drag();
                 if app.pressed.take().is_some() {
                     app.render();
                 }
@@ -652,7 +662,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_MOUSEWHEEL => {
                 let d = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
                 let (mx, my) = app.mouse;
-                if app.pick_wheel(d > 0.0) {
+                if app.pick_wheel(d > 0.0) || app.wheel_other(mx, my, d) {
                 } else if app.column_box().contains(mx / app.scale, my / app.scale) {
                     app.col_scroll = if d > 0.0 { app.col_scroll.saturating_sub(2) } else { app.col_scroll + 2 };
                     app.render();
@@ -681,7 +691,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     app.ctrl_held = true;
                     app.render();
                 }
-                let m = Mods { ctrl: key_down(VK_CONTROL), shift: key_down(VK_SHIFT), alt: msg == WM_SYSKEYDOWN };
+                let m = Mods { ctrl: key_down(VK_CONTROL), shift: key_down(VK_SHIFT), alt: msg == WM_SYSKEYDOWN || key_down(VK_MENU) };
                 if app.key(VIRTUAL_KEY(wp.0 as u16), m) {
                     app.render();
                     return LRESULT(0);
@@ -1004,6 +1014,13 @@ impl App {
             }
         }
         self.remember_closed(i);
+        let partner = self.pane_of(i).and_then(|_| {
+            let s = self.split.take()?;
+            Some(if s.left == self.tabs[i].id { s.right } else { s.left })
+        });
+        if partner.is_some() {
+            self.relayout_due = true;
+        }
         // it folds away where it was, after the tab before it
         if !self.tabs[i].pinned && !self.tabs[i].peek {
             let after = (0..i).rev().find(|&j| !self.tabs[j].pinned && !self.tabs[j].peek).map_or(0, |j| self.tabs[j].id);
@@ -1023,11 +1040,14 @@ impl App {
             self.focus_addr();
             return;
         }
-        if self.cur == i && prefs::get().close_goes_back {
+        if let Some(j) = partner.and_then(|id| self.tabs.iter().position(|t| t.id == id)).filter(|_| self.cur == i) {
+            self.cur = j;
+        } else if self.cur == i && prefs::get().close_goes_back {
             self.cur = (0..self.tabs.len()).min_by_key(|&j| self.tabs[j].used.elapsed()).unwrap_or(0);
         } else if self.cur >= self.tabs.len() || self.cur > i {
             self.cur = self.cur.saturating_sub(1).min(self.tabs.len() - 1);
         }
+        self.relayout();
         self.update_title();
         self.update_views();
     }
@@ -1103,28 +1123,38 @@ impl App {
 
     /// Shows each tab's full view only while its tab is active; hidden ones sleep.
     fn update_views(&mut self) {
-        let b = self.page_box();
         let k = self.scale;
-        let r = RECT { left: (b.x * k) as i32, top: (b.y * k) as i32, right: ((b.x + b.w) * k) as i32, bottom: ((b.y + b.h) * k) as i32 };
+        let rect = |b: Rect| RECT { left: (b.x * k) as i32, top: (b.y * k) as i32, right: ((b.x + b.w) * k) as i32, bottom: ((b.y + b.h) * k) as i32 };
+        let r = rect(self.page_box());
         let cur = self.cur;
-        let mut wake = None;
+        let other = self.other_pane();
+        let ro = other.map(|o| rect(self.page_box_for(o)));
+        let mut wake = Vec::new();
         for (i, t) in self.tabs.iter_mut().enumerate() {
-            if i == cur {
+            let front = i == cur || Some(i) == other;
+            if front {
                 t.used = Instant::now();
             }
             if let Some(f) = &t.full {
-                full::place(&f.ctl, r, i == cur && t.full_mode);
-            } else if i == cur && t.full_mode && t.parked && !t.requested {
-                wake = Some(i);
+                full::place(&f.ctl, if Some(i) == other { ro.unwrap_or(r) } else { r }, front && t.full_mode);
+            } else if front && t.full_mode && t.parked && !t.requested {
+                wake.push(i);
             }
-            if i != cur {
+            if !front {
                 t.picture_img = None;
             }
         }
-        if let Some(i) = wake {
+        for i in wake {
             self.wake(i);
         }
         self.wake_asleep();
+        if let Some(o) = other
+            && self.tabs[o].asleep
+        {
+            self.tabs[o].asleep = false;
+            let url = self.tabs[o].url.clone();
+            self.load(o, url, false);
+        }
         self.session_changed();
     }
 
@@ -1913,6 +1943,16 @@ impl App {
         if self.pick_key(vk) || (self.addr_focused && self.address_key(vk)) || (!self.addr_focused && self.find_key(vk, m)) {
             return true;
         }
+        if alt && ctrl {
+            match vk {
+                VK_N => {
+                    self.split_new();
+                    return true;
+                }
+                VK_LEFT | VK_RIGHT if self.switch_pane() => return true,
+                _ => {}
+            }
+        }
         if alt {
             match vk {
                 VK_LEFT => self.go_back(),
@@ -2076,6 +2116,9 @@ impl App {
 
     fn mouse_move(&mut self, x: f32, y: f32) {
         self.mouse = (x, y);
+        if self.drag_split(x) {
+            return;
+        }
         if self.edge_reveal(x) {
             self.render();
         }
@@ -2109,6 +2152,11 @@ impl App {
             self.close_peek();
             return self.render();
         }
+        if self.hit(x, y) == Hit::Divider {
+            self.dragging_split = true;
+            return;
+        }
+        self.click_other(x, y);
         self.picking = None;
         self.last_click = (if double { t - std::time::Duration::from_secs(9).min(t.elapsed()) } else { Instant::now() }, x, y);
         match self.hit(x, y) {
@@ -2173,7 +2221,7 @@ impl App {
             Hit::None if self.addr_focused => self.addr_focused = false,
             // on a new tab, a click anywhere on the page brings the field back
             Hit::None if self.tab().url == START && self.in_page(x, y) => self.focus_addr(),
-            Hit::None => {
+            Hit::None | Hit::Divider => {
                 if self.click_field(x, y, m, double) {
                 } else if let Some(l) = self.hover_link.clone() {
                     if l.starts_with(layout::PRESS) {
@@ -2257,20 +2305,21 @@ impl App {
             // most of the way in the first frames, so the wheel feels direct
             t.scroll = if d.abs() < 1.0 || !smooth { t.target } else { t.scroll + d * 0.45 };
         }
-        let card = if self.tab().url == START || self.tab().full_mode { sk().field } else { self.tab().dl.as_ref().map_or(sk().field, |d| d.bg) };
-        let card = if !sk().light && prefs::get().darken && colour::luminance(card) > 0.35 && self.tab().url != START && !self.tab().full_mode { night(card) } else { card };
+        let card = self.card_colour();
         self.hits.clear();
         let t0 = Instant::now();
         self.gpu.begin(sk().frame);
         if self.peeking() {
             self.draw_peek_under();
         }
+        self.draw_other_pane();
         self.draw_card(card);
         self.draw_page();
         self.draw_pick();
         self.draw_find();
         let t1 = t0.elapsed();
-        self.draw_card_edges();
+        let paired = self.other_pane().is_some();
+        self.draw_card_edges(paired);
         self.draw_peek_bar();
         self.draw_loading();
         self.draw_column();
