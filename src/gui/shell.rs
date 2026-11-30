@@ -544,7 +544,18 @@ impl App {
 
     pub(super) fn draw_start(&mut self) {
         let (b, s) = (self.page_box(), sk());
-        if let Some(img) = self.wallpaper() {
+        let home = prefs::get().home;
+        if home > 0 {
+            // a band every two device px: one fill of the card in all, and nothing kept
+            let k = self.scale;
+            let (top, rows) = ((b.y * k).round(), (b.h * k).ceil());
+            let mut y = 0.0;
+            while y < rows {
+                let c = colour::sky(home - 1, y / rows, s.light);
+                self.gpu.rect(b.x * k, top + y, b.w * k, 2.0_f32.min(rows - y), c, 0.0, gpu::NO_CLIP);
+                y += 2.0;
+            }
+        } else if let Some(img) = self.wallpaper() {
             let (iw, ih) = img_size(&img);
             let k = self.scale;
             let fit = (b.w * k / iw as f32).max(b.h * k / ih as f32);
@@ -578,7 +589,7 @@ impl App {
         }
         let line = format!("{:.1} MB in use", private_mb() + self.full_mb);
         let lw = self.ui_text(&line, 12.5, 400, UI_FONT, s.muted).1;
-        self.label(&line, mid - lw / 2.0, r.y + r.h + 22.0, 12.5, 400, s.faint, lw + 4.0, UI_FONT);
+        self.label(&line, mid - lw / 2.0, r.y + r.h + 22.0, 12.5, 400, if home > 0 { s.muted } else { s.faint }, lw + 4.0, UI_FONT);
     }
 
     // ---- the address field ----

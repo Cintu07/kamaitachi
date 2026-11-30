@@ -78,6 +78,8 @@ pub struct Prefs {
     pub title_bar: bool,
     /// percent
     pub zoom: u32,
+    /// what is behind the new tab: 0 your picture or nothing, then colour::SKIES
+    pub home: usize,
 }
 
 /// (name in the settings, the address a search goes to, with %s for the words)
@@ -129,6 +131,7 @@ impl Default for Prefs {
             icons: false,
             title_bar: false,
             zoom: 100,
+            home: 0,
         }
     }
 }
@@ -215,6 +218,7 @@ impl Prefs {
             "sleep_after" => self.sleep_after.to_string(),
             "close_after" => self.close_after.to_string(),
             "zoom" => self.zoom.to_string(),
+            "home" => self.home.to_string(),
             "tint" => self.tint.to_string(),
             k => on(self.flag(k).unwrap_or(false)),
         }
@@ -292,6 +296,10 @@ impl Prefs {
             },
             "close_after" => match num {
                 Some(n) => self.close_after = n,
+                None => return false,
+            },
+            "home" => match num.filter(|n| *n as usize <= super::colour::SKIES.len()) {
+                Some(n) => self.home = n as usize,
                 None => return false,
             },
             "tint" => match num.filter(|n| (20..=95).contains(n)) {

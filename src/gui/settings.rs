@@ -35,6 +35,7 @@ fn row(key: &'static str, title: &'static str, detail: &'static str, kind: Kind)
 /// (id, name, rows)
 fn sections() -> Vec<(&'static str, &'static str, Vec<Row>)> {
     let engines = Kind::List(SEARCH.iter().enumerate().map(|(i, e)| (i.to_string(), e.0.to_string())).collect());
+    let skies = Kind::List(std::iter::once(("0".to_string(), "Your picture, or plain".to_string())).chain(super::colour::SKIES.iter().enumerate().map(|(i, s)| ((i + 1).to_string(), s.0.to_string()))).collect());
     vec![
         (
             "look",
@@ -42,6 +43,7 @@ fn sections() -> Vec<(&'static str, &'static str, Vec<Row>)> {
             vec![
                 row("theme", "Theme", "", Kind::Themes),
                 row("accent", "Accent", "The colour of focus, selection and pages loading", Kind::Accents),
+                row("home", "New tab background", "Or drop a picture on the window and choose Your picture", skies),
                 row("glass", "Glass", "See what is behind the window, blurred, through the tabs and the frame", Kind::Switch),
                 row("tint", "Transparency", "How much of the marble lies on the glass", list(&[("30", "Clear"), ("45", "Light"), ("60", "Frosted"), ("80", "Nearly solid")])),
                 row("side", "Tabs", "Down the side of the page or across its top. Ctrl+Shift+S moves them", list(&[("left", "On the left"), ("right", "On the right"), ("top", "Across the top")])),
@@ -109,6 +111,9 @@ fn glyph(key: &str) -> char {
         "roomy" => '\u{E8FD}',
         "bar" => '\u{E774}',
         "icons" => '\u{E8C1}',
+        "home" => '\u{E706}',
+        "recent" => '\u{E823}',
+        "anywhere" => '\u{E721}',
         "title_bar" => '\u{E737}',
         "card" => '\u{E7C3}',
         "address" => '\u{E774}',

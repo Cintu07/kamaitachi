@@ -138,6 +138,21 @@ pub fn ladder(i: usize) -> Ladder {
     }
 }
 
+/// Backgrounds for the new tab, as two hues: the top's and the foot's.
+pub const SKIES: [(&str, f32, f32); 10] = [
+    ("Dawn", 25.0, 85.0), ("Dusk", 285.0, 35.0), ("Sea", 205.0, 250.0), ("Meadow", 165.0, 115.0), ("Lilac", 300.0, 340.0),
+    ("Honey", 95.0, 60.0), ("Glacier", 195.0, 285.0), ("Blossom", 350.0, 15.0), ("Storm", 260.0, 215.0), ("Olive grove", 125.0, 75.0),
+];
+
+/// The colour of sky `i`, `t` of the way down it. It stays light by day and dark at
+/// night, so the same text reads all the way down. The hue turns the short way round.
+pub fn sky(i: usize, t: f32, light: bool) -> Rgba {
+    let (_, top, foot) = SKIES[i.min(SKIES.len() - 1)];
+    let turn = (foot - top + 540.0).rem_euclid(360.0) - 180.0;
+    let hue = top + turn * t;
+    if light { oklch(0.945 - 0.045 * t, 0.026 + 0.018 * t, hue) } else { oklch(0.180 + 0.090 * t, 0.030 + 0.022 * t, hue) }
+}
+
 /// The index of a look by its word in the settings file.
 pub fn look_index(key: &str) -> Option<usize> {
     LOOKS.iter().position(|l| l.key == key)
@@ -183,6 +198,20 @@ mod tests {
             }
             // each step of the ladder is visible against the one before it
             assert!(contrast(l.frame, l.hover) > 1.05 && contrast(l.hover, l.wash) > 1.05, "{name} ladder");
+        }
+    }
+
+    #[test]
+    fn text_reads_all_the_way_down_every_sky() {
+        for (i, lk) in LOOKS.iter().enumerate() {
+            let l = ladder(i);
+            for (n, sk) in SKIES.iter().enumerate() {
+                for step in 0..=10 {
+                    let bg = sky(n, step as f32 / 10.0, !lk.dark);
+                    assert!(contrast(l.text, bg) >= 7.0, "{} on {} at {step}: {}", lk.name, sk.0, contrast(l.text, bg));
+                    assert!(contrast(l.muted, bg) >= 4.5, "{} small text on {} at {step}: {}", lk.name, sk.0, contrast(l.muted, bg));
+                }
+            }
         }
     }
 
