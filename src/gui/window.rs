@@ -63,15 +63,21 @@ impl App {
     /// How much room the page leaves at its top for the window buttons, in css px.
     pub(super) fn band(&self) -> f32 {
         let p = prefs::get();
-        if self.frameless() && p.side != Side::Top && !(self.column_out() && !p.autohide) { BAND } else { 0.0 }
+        if self.frameless() && p.side != Side::Top && !self.buttons_in_column() { BAND } else { 0.0 }
+    }
+
+    /// Whether the window's buttons are in the column: it has to be there all the time
+    /// and wide enough for them.
+    pub(super) fn buttons_in_column(&self) -> bool {
+        let p = prefs::get();
+        self.column_out() && !p.autohide && !p.icons && p.side != Side::Top
     }
 
     /// Minimise, maximise and close, in window css px.
     pub(super) fn window_buttons(&self) -> [Rect; 3] {
         let p = prefs::get();
         let w = self.w as f32 / self.scale;
-        let in_column = self.column_out() && !p.autohide && p.side != Side::Top;
-        if in_column {
+        if self.buttons_in_column() {
             let col = self.column_box();
             let size = DOOR - 2.0;
             let y = (STRIP - size) / 2.0;
@@ -93,7 +99,7 @@ impl App {
         }
         let s = sk();
         let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
-        let small = self.column_out() && !prefs::get().autohide && prefs::get().side != Side::Top;
+        let small = self.buttons_in_column();
         let glyphs = ['\u{E921}', if zoomed { '\u{E923}' } else { '\u{E922}' }, '\u{E8BB}'];
         let hits = [Hit::WinMin, Hit::WinMax, Hit::WinClose];
         for (n, r) in self.window_buttons().into_iter().enumerate() {
@@ -151,9 +157,11 @@ impl App {
         let (x, y) = (pt.x as f32, pt.y as f32);
         let cy = y / self.scale;
         let top = if prefs::get().side == Side::Top && !self.column_hidden { STRIP } else if self.band() > 0.0 { BAND } else { STRIP };
+        // the empty parts of the bar drag the window too
+        let in_bar = self.bar_box().is_some_and(|b| b.contains(x / self.scale, cy));
         let in_column = self.column_out() && self.column_box().contains(x / self.scale, cy);
         let over_page = self.in_page(x, y) || self.other_pane().is_some_and(|o| self.page_box_for(o).contains(x / self.scale, cy));
-        let caption = cy < top && self.hit(x, y) == Hit::None && !over_page && (in_column || self.band() > 0.0 || prefs::get().side == Side::Top);
+        let caption = self.hit(x, y) == Hit::None && !over_page && (in_bar || (cy < top && (in_column || self.band() > 0.0 || prefs::get().side == Side::Top)));
         caption.then_some(LRESULT(HTCAPTION as isize))
     }
 }

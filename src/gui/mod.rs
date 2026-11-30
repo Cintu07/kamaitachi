@@ -4,6 +4,7 @@
 //! when nothing moves.
 
 pub mod brush;
+mod bar;
 mod capture;
 mod drive;
 mod ext;
@@ -291,6 +292,8 @@ struct App {
     ext_ctl: Option<ICoreWebView2Controller>,
     /// (folder, popup page) of extensions on their way in
     ext_popups: Vec<(String, String)>,
+    /// the name to show beside the column of letters this frame
+    icon_name: Option<(String, Rect)>,
     /// the page is being drawn for a picture, without its scrollbar
     capturing: bool,
     /// where each Chromium view was last put, by tab; None is hidden
@@ -497,6 +500,7 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             ext_helper: false,
             ext_ctl: None,
             ext_popups: Vec::new(),
+            icon_name: None,
             capturing: false,
             placed: Vec::new(),
             panels: Vec::new(),
@@ -2771,7 +2775,9 @@ impl App {
         self.draw_card_edges(paired);
         self.draw_peek_bar();
         self.draw_loading();
+        self.draw_bar();
         self.draw_column();
+        self.draw_icon_name();
         self.draw_window_buttons();
         self.draw_tab_drag();
         self.draw_notes();

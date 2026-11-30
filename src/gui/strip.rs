@@ -40,12 +40,9 @@ impl App {
         let w = self.w as f32 / self.scale - self.buttons_width();
         let hover = self.hover;
         let ty = (STRIP - ROW) / 2.0;
-        // back, forward and reload
-        let (can_back, can_fwd) = self.can_go();
-        let loading = self.tab().loading;
-        let doors = [(Hit::Back, can_back, '\u{E72B}'), (Hit::Fwd, can_fwd, '\u{E72A}'), (Hit::Reload, true, if loading { '\u{E711}' } else { '\u{E72C}' })];
-        for (n, (hit, on, glyph)) in doors.into_iter().enumerate() {
-            self.door_at(Rect::new(PAD + n as f32 * (DOOR + DOOR_GAP), (STRIP - DOOR) / 2.0, DOOR, DOOR), hit, glyph, on);
+        // back, forward and reload, unless the bar has them
+        if !p.bar {
+            self.draw_doors(PAD, (STRIP - DOOR) / 2.0);
         }
         // the right end: the spaces, then settings, bookmarks, history and downloads
         let foot = [(Hit::Settings, '\u{E713}'), (Hit::Page("bookmarks"), '\u{E728}'), (Hit::Page("history"), '\u{E81C}'), (Hit::Page("downloads"), '\u{E896}')];
@@ -57,7 +54,7 @@ impl App {
         let right = w - PAD - feet - dots;
         self.draw_spaces(right - PAD, dots + PAD, (STRIP - super::spaces::STRIP_H) / 2.0);
         // the tabs
-        let x0 = PAD + 3.0 * (DOOR + DOOR_GAP) + 10.0;
+        let x0 = if p.bar { PAD } else { PAD + 3.0 * (DOOR + DOOR_GAP) + 10.0 };
         let order = self.visible_tabs();
         let ctrl = self.ctrl_held && p.tab_numbers;
         let paired = self.other_pane();

@@ -70,6 +70,10 @@ pub struct Prefs {
     pub gpc: bool,
     /// offer to keep passwords, in both engines
     pub passwords: bool,
+    /// back, forward, reload and the address in a bar above the page
+    pub bar: bool,
+    /// the column shows only each tab's letter
+    pub icons: bool,
     /// Windows draws its own title bar above the window
     pub title_bar: bool,
     /// percent
@@ -121,6 +125,8 @@ impl Default for Prefs {
             clean_links: true,
             gpc: true,
             passwords: true,
+            bar: false,
+            icons: false,
             title_bar: false,
             zoom: 100,
         }
@@ -239,6 +245,8 @@ impl Prefs {
             "clean_links" => self.clean_links,
             "gpc" => self.gpc,
             "passwords" => self.passwords,
+            "bar" => self.bar,
+            "icons" => self.icons,
             "title_bar" => self.title_bar,
             _ => return None,
         })
@@ -320,6 +328,8 @@ impl Prefs {
                     "clean_links" => &mut self.clean_links,
                     "gpc" => &mut self.gpc,
                     "passwords" => &mut self.passwords,
+                    "bar" => &mut self.bar,
+                    "icons" => &mut self.icons,
                     "title_bar" => &mut self.title_bar,
                     _ => return false,
                 };

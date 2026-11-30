@@ -22,13 +22,19 @@ pub(super) enum Suggest {
     Place(String, String, bool),
 }
 
+/// How wide the column is, in css px.
+fn col_width() -> f32 {
+    let p = prefs::get();
+    if p.icons { 56.0 } else { p.column }
+}
+
 impl App {
     // ---- where things are ----
 
     /// How much room the column takes from the page: none when it is put away, or when
     /// it only slides out at the edge.
     pub(super) fn column_w(&self) -> f32 {
-        if self.column_hidden || prefs::get().autohide || self.tabs_on_top() { 0.0 } else { prefs::get().column }
+        if self.column_hidden || prefs::get().autohide || self.tabs_on_top() { 0.0 } else { col_width() }
     }
 
     /// Whether the column is drawn: always, unless it hides at the edge and the mouse
@@ -56,7 +62,7 @@ impl App {
     /// The tab column, in window css px.
     pub(super) fn column_box(&self) -> Rect {
         let (w, h) = (self.w as f32 / self.scale, self.h as f32 / self.scale);
-        let cw = if self.column_hidden { 0.0 } else { prefs::get().column };
+        let cw = if self.column_hidden { 0.0 } else { col_width() };
         match prefs::get().side {
             Side::Left => Rect::new(0.0, 0.0, cw, h),
             Side::Right => Rect::new(w - cw, 0.0, cw, h),
@@ -78,6 +84,7 @@ impl App {
         let x = if p.side == Side::Left && cw > 0.0 { cw } else { g };
         let right = if p.side == Side::Right && cw > 0.0 { w - cw } else { w - g };
         let top = if p.side == Side::Top && !self.column_hidden { STRIP } else { g.max(self.band()) };
+        let top = self.bar_box().map_or(top, |bar| bar.y + bar.h);
         let b = Rect::new(x, top, (right - x).max(1.0), (h - top - g).max(1.0));
         if let (Some(right), Some(s)) = (self.pane_of(i), self.split.as_ref()) {
             let lw = ((b.w - CARD_GAP) * s.part).round();
@@ -223,56 +230,17 @@ impl App {
             let edge = if p.side == Side::Left { x0 + w - 1.0 } else { x0 };
             self.rect(Rect::new(edge, 0.0, 1.0, h), s.hairline, 0.0);
         }
-        // back, forward and reload, in the band at the top
-        let (can_back, can_fwd) = self.can_go();
-        let loading = self.tab().loading;
-        let doors = [(Hit::Back, can_back, '\u{E72B}'), (Hit::Fwd, can_fwd, '\u{E72A}'), (Hit::Reload, true, if loading { '\u{E711}' } else { '\u{E72C}' })];
-        for (i, (hit, on, glyph)) in doors.into_iter().enumerate() {
-            let r = Rect::new(x0 + PAD + i as f32 * (DOOR + DOOR_GAP), (STRIP - DOOR) / 2.0, DOOR, DOOR);
-            self.door(r, hit, glyph, on);
+        if p.icons {
+            return self.draw_icons(col);
+        }
+        // back, forward and reload, in the band at the top, and the address under them,
+        // unless the bar above the page has them
+        if !p.bar {
+            self.draw_doors(x0 + PAD, (STRIP - DOOR) / 2.0);
         }
         let mut y = STRIP;
-        if p.address {
-            let r = Rect::new(x0 + PAD, y, w - 2.0 * PAD, 32.0);
-            let over = hover == Hit::Addr && !self.addr_focused;
-            self.rect(r, if over { design::wash() } else { design::hover() }, ROW_RADIUS);
-            if !self.addr_focused {
-                self.hits.push((r, Hit::Addr));
-            }
-            let url = self.tab().url.clone();
-            let full = self.tab().full_mode;
-            // lite or full: the engine this page runs in, and a click moves it
-            let chip = if full { "full" } else { "lite" };
-            let cw = self.ui_text(chip, 11.0, 600, UI_FONT, s.muted).1 + 14.0;
-            let ours = url.starts_with("https://kamaitachi.local/");
-            let on_page = url != START && !url.is_empty();
-            let room = r.w - 22.0 - if on_page && !ours { cw + 30.0 } else { 0.0 };
-            let ty = r.y + (r.h - 13.0 * 1.33) / 2.0;
-            if ours {
-                let title = self.tab().title.clone();
-                self.label(&title, r.x + 11.0, ty, 13.0, 500, s.text, room, UI_FONT);
-            } else if on_page {
-                let rest = url.trim_start_matches("https://");
-                let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-                let host = host.trim_start_matches("www.").to_string();
-                let path = if path == "/" { String::new() } else { path.to_string() };
-                let hw = self.label(&host, r.x + 11.0, ty, 13.0, 500, s.text, room, UI_FONT);
-                self.label(&path, r.x + 11.0 + hw, ty, 13.0, 400, s.muted, (room - hw).max(0.0), UI_FONT);
-                let marked = places::marked(&url);
-                let star = Rect::new(r.x + r.w - cw - 30.0, r.y + 6.0, 20.0, 20.0);
-                if marked || hover == Hit::Addr || hover == Hit::Star {
-                    let c = if marked { s.gold } else if hover == Hit::Star { s.text } else { s.faint };
-                    self.icon(if marked { '\u{E735}' } else { '\u{E734}' }, star.x + 10.0, star.y + 10.0, 11.0, c);
-                }
-                self.hits.push((star, Hit::Star));
-                let c = Rect::new(r.x + r.w - cw - 6.0, r.y + 6.0, cw, 20.0);
-                self.rect(c, if hover == Hit::Engine { design::wash() } else { design::tile() }, 6.0);
-                self.label(chip, c.x + 7.0, c.y + 3.0, 11.0, 600, if full { s.accent } else { s.muted }, cw, UI_FONT);
-                self.hits.push((c, Hit::Engine));
-            } else {
-                self.icon('\u{E721}', r.x + 18.0, r.y + 16.0, 11.0, s.faint);
-                self.label("Search or type an address", r.x + 31.0, ty, 13.0, 400, s.faint, room - 20.0, UI_FONT);
-            }
+        if p.address && !p.bar {
+            self.draw_address_pill(Rect::new(x0 + PAD, y, w - 2.0 * PAD, 32.0));
             y += 32.0 + 12.0;
         }
         // the tabs, then a row for a new one
@@ -477,6 +445,50 @@ impl App {
         }
         let fx = x0 + PAD + 4.0 * (DOOR + DOOR_GAP) + 4.0;
         self.label(&cost, fx, fy + (DOOR - 12.0 * 1.33) / 2.0, 12.0, 400, s.muted, x0 + w - PAD - fx, UI_FONT);
+    }
+
+    /// The address of the page in front: its site, the star, and the engine it runs in.
+    pub(super) fn draw_address_pill(&mut self, r: Rect) {
+        let (s, hover) = (sk(), self.hover);
+        let over = hover == Hit::Addr && !self.addr_focused;
+        self.rect(r, if over { design::wash() } else { design::hover() }, ROW_RADIUS);
+        if !self.addr_focused {
+            self.hits.push((r, Hit::Addr));
+        }
+        let url = self.tab().url.clone();
+        let full = self.tab().full_mode;
+        // lite or full: the engine this page runs in, and a click moves it
+        let chip = if full { "full" } else { "lite" };
+        let cw = self.ui_text(chip, 11.0, 600, UI_FONT, s.muted).1 + 14.0;
+        let ours = url.starts_with("https://kamaitachi.local/");
+        let on_page = url != START && !url.is_empty();
+        let room = r.w - 22.0 - if on_page && !ours { cw + 30.0 } else { 0.0 };
+        let ty = r.y + (r.h - 13.0 * 1.33) / 2.0;
+        if ours {
+            let title = self.tab().title.clone();
+            self.label(&title, r.x + 11.0, ty, 13.0, 500, s.text, room, UI_FONT);
+        } else if on_page {
+            let rest = url.trim_start_matches("https://");
+            let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            let host = host.trim_start_matches("www.").to_string();
+            let path = if path == "/" { String::new() } else { path.to_string() };
+            let hw = self.label(&host, r.x + 11.0, ty, 13.0, 500, s.text, room, UI_FONT);
+            self.label(&path, r.x + 11.0 + hw, ty, 13.0, 400, s.muted, (room - hw).max(0.0), UI_FONT);
+            let marked = places::marked(&url);
+            let star = Rect::new(r.x + r.w - cw - 30.0, r.y + 6.0, 20.0, 20.0);
+            if marked || hover == Hit::Addr || hover == Hit::Star {
+                let c = if marked { s.gold } else if hover == Hit::Star { s.text } else { s.faint };
+                self.icon(if marked { '\u{E735}' } else { '\u{E734}' }, star.x + 10.0, star.y + 10.0, 11.0, c);
+            }
+            self.hits.push((star, Hit::Star));
+            let c = Rect::new(r.x + r.w - cw - 6.0, r.y + 6.0, cw, 20.0);
+            self.rect(c, if hover == Hit::Engine { design::wash() } else { design::tile() }, 6.0);
+            self.label(chip, c.x + 7.0, c.y + 3.0, 11.0, 600, if full { s.accent } else { s.muted }, cw, UI_FONT);
+            self.hits.push((c, Hit::Engine));
+        } else {
+            self.icon('\u{E721}', r.x + 18.0, r.y + 16.0, 11.0, s.faint);
+            self.label("Search or type an address", r.x + 31.0, ty, 13.0, 400, s.faint, room - 20.0, UI_FONT);
+        }
     }
 
     /// One of the small square buttons in the column: its shade under the pointer, a
