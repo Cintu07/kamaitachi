@@ -34,6 +34,8 @@ pub enum Ev {
     Picture { tab: u64, jpeg: Vec<u8> },
     /// the blocker stopped a request
     Blocked { tab: u64 },
+    /// the page started or stopped making sound
+    Sound { tab: u64, on: bool },
     /// a navigation to a malware or phishing site was stopped
     Danger { tab: u64, url: String },
 }
@@ -203,6 +205,19 @@ pub fn wire(ctl: &ICoreWebView2Controller, tab: u64, env: Option<ICoreWebView2En
             })),
             &mut tok,
         )?;
+        if let Ok(w8) = wv.cast::<ICoreWebView2_8>() {
+            w8.add_IsDocumentPlayingAudioChanged(
+                &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |w, _| {
+                    let mut on = BOOL::default();
+                    if let Some(w8) = w.and_then(|w| w.cast::<ICoreWebView2_8>().ok()) {
+                        let _ = w8.IsDocumentPlayingAudio(&mut on);
+                    }
+                    push(Ev::Sound { tab, on: on.as_bool() });
+                    Ok(())
+                })),
+                &mut tok,
+            )?;
+        }
         wv.add_DocumentTitleChanged(
             &DocumentTitleChangedEventHandler::create(Box::new(move |w, _| {
                 if let Some(w) = w {

@@ -273,7 +273,9 @@ impl App {
         let rh = self.row_h();
         let stride = rh + ROW_GAP;
         let size = if p.roomy { TITLE_ROOMY } else { TITLE };
-        let bottom = h - 46.0 - spaces::STRIP_H;
+        // what plays out of sight gets a line each above the spaces, newest last
+        let playing: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].playing && !self.tabs[i].muted && i != self.cur && Some(i) != self.other_pane()).take(3).collect();
+        let bottom = h - 46.0 - spaces::STRIP_H - playing.len() as f32 * (ROW + ROW_GAP);
         let ctrl = self.ctrl_held && p.tab_numbers;
         let paired = self.other_pane();
         // Ctrl+1 to 9 count the tabs of this space as the column shows them
@@ -384,11 +386,12 @@ impl App {
                     s.muted
                 };
                 let tx = r.x + LEAD + MARK + SPACING;
-                let end = CLOSE_SLOT + TRAIL + SPACING + if muted { 18.0 } else { 0.0 };
+                let sound = muted || self.tabs[i].playing;
+                let end = CLOSE_SLOT + TRAIL + SPACING + if sound { 18.0 } else { 0.0 };
                 self.label(&title, tx, r.y + (r.h - size * give * 1.33) / 2.0, size * give, 400, motion::fade(color, fa), r.x + r.w - end - tx, UI_FONT);
-                if muted {
+                if sound {
                     let m = Rect::new(r.x + r.w - end + SPACING - 2.0, r.y + (r.h - 18.0) / 2.0, 18.0, 18.0);
-                    self.icon('\u{E74F}', m.x + 9.0, m.y + 9.0, 10.5, if hover == Hit::Mute(i) { s.text } else { s.muted });
+                    self.icon(if muted { '\u{E74F}' } else { '\u{E767}' }, m.x + 9.0, m.y + 9.0, 10.5, if hover == Hit::Mute(i) { s.text } else { s.muted });
                     self.hits.push((m, Hit::Mute(i)));
                 }
             }
@@ -420,6 +423,23 @@ impl App {
         // this all costs
         let fy = h - 39.0;
         self.draw_spaces(x0, w, fy - spaces::STRIP_H - 2.0);
+        for (n, &i) in playing.iter().enumerate() {
+            let r = Rect::new(x0 + PAD, fy - spaces::STRIP_H - 2.0 - (playing.len() - n) as f32 * (ROW + ROW_GAP), w - 2.0 * PAD, ROW);
+            self.hits.push((r, Hit::Playing(i)));
+            let over = hover == Hit::Playing(i) || hover == Hit::Mute(i);
+            self.rect(r, if over { design::wash() } else { design::tile() }, ROW_RADIUS);
+            let a = s.accent;
+            self.icon('\u{E767}', r.x + LEAD + MARK / 2.0, r.y + r.h / 2.0, 11.0, a);
+            let title = self.tabs[i].label().to_string();
+            let tx = r.x + LEAD + MARK + SPACING;
+            self.label(&title, tx, r.y + (r.h - 12.0 * 1.33) / 2.0, 12.0, 400, s.text, r.w - (tx - r.x) - 30.0, UI_FONT);
+            let m = Rect::new(r.x + r.w - 26.0, r.y + (r.h - 20.0) / 2.0, 20.0, 20.0);
+            if hover == Hit::Mute(i) {
+                self.rect(m, design::wash(), 5.0);
+            }
+            self.icon('\u{E74F}', m.x + 10.0, m.y + 10.0, 10.0, if hover == Hit::Mute(i) { s.text } else { s.muted });
+            self.hits.push((m, Hit::Mute(i)));
+        }
         let foot = [(Hit::Settings, '\u{E713}'), (Hit::Page("bookmarks"), '\u{E728}'), (Hit::Page("history"), '\u{E81C}'), (Hit::Page("downloads"), '\u{E896}')];
         for (n, (hit, glyph)) in foot.into_iter().enumerate() {
             let r = Rect::new(x0 + PAD + n as f32 * (DOOR + DOOR_GAP), fy, DOOR, DOOR);

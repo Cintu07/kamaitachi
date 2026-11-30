@@ -154,6 +154,8 @@ struct Tab {
     name: Option<String>,
     /// the space it is in, an index into App::spaces
     space: usize,
+    /// its page is making sound
+    playing: bool,
 }
 
 impl Tab {
@@ -191,6 +193,7 @@ impl Tab {
             peek: false,
             name: None,
             space: 0,
+            playing: false,
         }
     }
 
@@ -208,6 +211,8 @@ impl Tab {
 enum Hit {
     None,
     Divider,
+    /// a tab playing out of sight, at the column's foot
+    Playing(usize),
     Space(usize),
     NewSpace,
     Tab(usize),
@@ -627,7 +632,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 if (lp.0 & 0xFFFF) as u32 == HTCLIENT {
                     let c = if app.over == Some(true) {
                         IDC_IBEAM
-                    } else if app.over == Some(false) || app.hover_link.is_some() || matches!(app.hover, Hit::Tab(_) | Hit::Close(_) | Hit::NewTab | Hit::Back | Hit::Fwd | Hit::Reload | Hit::Engine | Hit::Settings | Hit::Mute(_) | Hit::Suggest(_) | Hit::Star | Hit::Page(_) | Hit::Space(_) | Hit::NewSpace) {
+                    } else if app.over == Some(false) || app.hover_link.is_some() || matches!(app.hover, Hit::Tab(_) | Hit::Close(_) | Hit::NewTab | Hit::Back | Hit::Fwd | Hit::Reload | Hit::Engine | Hit::Settings | Hit::Mute(_) | Hit::Suggest(_) | Hit::Star | Hit::Page(_) | Hit::Space(_) | Hit::NewSpace | Hit::Playing(_)) {
                         IDC_HAND
                     } else if app.hover == Hit::Divider || app.dragging_split {
                         IDC_SIZEWE
@@ -1412,6 +1417,12 @@ impl App {
                     {
                         t.url = url;
                     }
+                }
+                full::Ev::Sound { tab, on } => {
+                    if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
+                        t.playing = on;
+                    }
+                    self.render();
                 }
                 full::Ev::Title { tab, title } => {
                     if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab && t.full_mode)
@@ -2216,6 +2227,7 @@ impl App {
             }
             Hit::Engine => self.toggle_engine(),
             Hit::Space(n) => self.go_space(n),
+            Hit::Playing(i) => self.pick_tab(i),
             Hit::NewSpace => self.new_space(),
             Hit::Settings => {
                 let c = self.cur;
