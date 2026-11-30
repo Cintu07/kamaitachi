@@ -5,6 +5,7 @@
 
 pub mod brush;
 mod drive;
+mod ext;
 mod fields;
 mod groups;
 mod find;
@@ -87,6 +88,8 @@ enum Msg {
     NeedsJs { tab: u64, seq: u64, url: String, learn: bool },
     /// the page is on a malware or phishing list
     Danger { tab: u64, seq: u64, url: String },
+    /// an extension came from the store and is unpacked: its folder and popup page
+    ExtFetched(Result<(String, String), String>),
 }
 
 struct FullView {
@@ -267,6 +270,15 @@ struct App {
     spaces: Vec<spaces::Space>,
     /// a tab held down with the mouse, which may be carried somewhere
     tab_drag: Option<drag::TabDrag>,
+    /// Chrome extensions, as last listed
+    exts: Vec<ext::Ext>,
+    /// work waiting for the hidden view
+    ext_jobs: Vec<full::ExtJob>,
+    /// the hidden view is asked for or open
+    ext_helper: bool,
+    ext_ctl: Option<ICoreWebView2Controller>,
+    /// (folder, popup page) of extensions on their way in
+    ext_popups: Vec<(String, String)>,
     /// the space being named in the address field
     renaming_space: Option<usize>,
     groups: Vec<groups::Group>,
@@ -441,6 +453,11 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             dragging_split: false,
             spaces: spaces::load(),
             tab_drag: None,
+            exts: ext::load(),
+            ext_jobs: Vec::new(),
+            ext_helper: false,
+            ext_ctl: None,
+            ext_popups: Vec::new(),
             renaming_space: None,
             groups: Vec::new(),
             renaming_group: None,
@@ -1391,6 +1408,29 @@ impl App {
                     self.env_state = 3;
                     self.full_failed(&e);
                 }
+                full::Ev::Ready { tab, ctl } if tab == ext::HELPER => self.ext_ready(ctl),
+                full::Ev::ExtAdded { dir, result } => match result {
+                    Ok((id, name)) => {
+                        let popup = self.ext_popups.iter().find(|p| p.0 == dir).map(|p| p.1.clone()).unwrap_or_default();
+                        self.ext_popups.retain(|p| p.0 != dir);
+                        self.exts.retain(|e| e.id != id);
+                        self.say(&format!("{name} is added"));
+                        self.exts.push(ext::Ext { id, name, popup, on: true });
+                    }
+                    Err(e) => self.say(&format!("Chromium would not take it: {e}")),
+                },
+                full::Ev::ExtList(list) => match list {
+                    Some(v) => self.ext_listed(v),
+                    None => {
+                        if let Some(c) = self.ext_ctl.take() {
+                            unsafe {
+                                let _ = c.Close();
+                            }
+                        }
+                        self.ext_helper = false;
+                        self.say("this version of WebView2 has no extensions");
+                    }
+                },
                 full::Ev::Ready { tab, ctl } => {
                     let Some(i) = self.tabs.iter().position(|t| t.id == tab) else {
                         unsafe {
@@ -1609,6 +1649,18 @@ impl App {
                 });
                 return self.show_place(i, "bookmarks", "", false);
             }
+            if let Some(q) = rest.strip_prefix("ext?") {
+                let (k, v) = q.split_once('=').unwrap_or((q, ""));
+                let v = crate::url::percent_decode(&v.replace('+', " "));
+                match k {
+                    "add" => self.add_extension(&v),
+                    "open" => return self.open_extension(&v),
+                    "remove" => self.ext_job(full::ExtJob::Remove(v)),
+                    "on" | "off" => self.ext_job(full::ExtJob::Enable(v, k == "on")),
+                    _ => {}
+                }
+                return self.show_settings(i, "", "extensions", false);
+            }
             if rest == "clearhistory" {
                 places::clear_history();
                 self.say("history cleared");
@@ -1826,6 +1878,13 @@ impl App {
                         }
                     }
                 }
+                Msg::ExtFetched(r) => match r {
+                    Ok((dir, popup)) => {
+                        self.ext_popups.push((dir.clone(), popup));
+                        self.ext_job(full::ExtJob::Add(dir));
+                    }
+                    Err(e) => self.say(&e),
+                },
                 Msg::Danger { tab, seq, url } => {
                     let Some(i) = self.tabs.iter().position(|t| t.id == tab && t.seq == seq) else { continue };
                     self.show_danger(i, url, false);
@@ -2425,7 +2484,7 @@ impl App {
                 if let Ok((w, h, px)) = self.gpu.capture() {
                     let _ = write_bmp(&p, w, h, &px);
                 }
-                eprintln!("shot: {} ({} ms, {:.1} mb private, gpu {})", p, self.started.elapsed().as_millis(), private_mb(), self.gpu.name());
+                eprintln!("shot: {} ({} ms, {:.1} mb private, {:.1} mb chromium, gpu {})", p, self.started.elapsed().as_millis(), private_mb(), self.full_mb, self.gpu.name());
                 unsafe { PostQuitMessage(0) };
                 return;
             }

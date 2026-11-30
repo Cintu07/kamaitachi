@@ -36,6 +36,10 @@ pub enum Ev {
     Blocked { tab: u64 },
     /// the page started or stopped making sound
     Sound { tab: u64, on: bool },
+    /// Chromium took an extension's folder, or would not: (its id, its name)
+    ExtAdded { dir: String, result: std::result::Result<(String, String), String> },
+    /// the extensions Chromium has; None when it could not say
+    ExtList(Option<Vec<ExtInfo>>),
     /// a navigation to a malware or phishing site was stopped
     Danger { tab: u64, url: String },
 }
@@ -86,7 +90,9 @@ pub fn start(hwnd: HWND) -> std::result::Result<(), String> {
     let args = std::env::var("HAYATE_CHROMIUM_ARGS").unwrap_or_else(|_| CHROMIUM_ARGS.to_string());
     unsafe {
         opts.set_additional_browser_arguments(args);
-        opts.set_are_browser_extensions_enabled(std::env::var("HAYATE_EXTENSIONS").is_ok());
+        // with none added this costs nothing; it has to be on from the start for one to
+        // be added later
+        opts.set_are_browser_extensions_enabled(true);
     }
     let options: ICoreWebView2EnvironmentOptions = opts.into();
     let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(|r, env| {
@@ -395,6 +401,121 @@ pub fn float_video(wv: &ICoreWebView2) {
     let params = format!("{{\"expression\":{},\"userGesture\":true}}", json_str(JS));
     unsafe {
         let _ = wv.CallDevToolsProtocolMethod(windows::core::w!("Runtime.evaluate"), &HSTRING::from(params), &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))));
+    }
+}
+
+/// Work for Chromium's list of extensions, done one after another in the hidden view.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExtJob {
+    /// a folder with an unpacked extension in it
+    Add(String),
+    Remove(String),
+    Enable(String, bool),
+    List,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExtInfo {
+    pub id: String,
+    pub name: String,
+    pub on: bool,
+}
+
+fn profile7(ctl: &ICoreWebView2Controller) -> Option<ICoreWebView2Profile7> {
+    unsafe { ctl.CoreWebView2().ok()?.cast::<ICoreWebView2_13>().ok()?.Profile().ok()?.cast().ok() }
+}
+
+fn ext_info(e: &ICoreWebView2BrowserExtension) -> ExtInfo {
+    let (mut id, mut name, mut on) = (PWSTR::null(), PWSTR::null(), BOOL::default());
+    unsafe {
+        let _ = e.Id(&mut id);
+        let _ = e.Name(&mut name);
+        let _ = e.IsEnabled(&mut on);
+    }
+    ExtInfo { id: take_pwstr(id), name: take_pwstr(name), on: on.as_bool() }
+}
+
+fn ext_list(l: Option<ICoreWebView2BrowserExtensionList>) -> Vec<ICoreWebView2BrowserExtension> {
+    let Some(l) = l else { return Vec::new() };
+    let mut n = 0u32;
+    unsafe {
+        let _ = l.Count(&mut n);
+        (0..n).filter_map(|i| l.GetValueAtIndex(i).ok()).collect()
+    }
+}
+
+/// Runs the jobs in order: each starts when the one before has finished, so the list
+/// asked for last shows what the others did.
+pub fn extension_jobs(ctl: &ICoreWebView2Controller, jobs: Vec<ExtJob>) {
+    match profile7(ctl) {
+        Some(p) => run_ext(p, jobs),
+        None => push(Ev::ExtList(None)),
+    }
+}
+
+fn run_ext(p: ICoreWebView2Profile7, mut jobs: Vec<ExtJob>) {
+    if jobs.is_empty() {
+        return;
+    }
+    let job = jobs.remove(0);
+    let next = p.clone();
+    let r = unsafe {
+        match job {
+            ExtJob::Add(dir) => {
+                let path = HSTRING::from(dir.as_str());
+                p.AddBrowserExtension(
+                    &path,
+                    &ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |r, e| {
+                        let result = match (r, e) {
+                            (Ok(()), Some(e)) => {
+                                let i = ext_info(&e);
+                                Ok((i.id, i.name))
+                            }
+                            (Err(e), _) => Err(e.message().to_string()),
+                            _ => Err("no extension".into()),
+                        };
+                        push(Ev::ExtAdded { dir, result });
+                        run_ext(next, jobs);
+                        Ok(())
+                    })),
+                )
+            }
+            ExtJob::List => p.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |r, l| {
+                push(Ev::ExtList(r.ok().map(|_| ext_list(l).iter().map(ext_info).collect())));
+                run_ext(next, jobs);
+                Ok(())
+            }))),
+            ExtJob::Remove(_) | ExtJob::Enable(..) => {
+                let (id, on) = match job {
+                    ExtJob::Enable(id, on) => (id, Some(on)),
+                    ExtJob::Remove(id) => (id, None),
+                    _ => return,
+                };
+                p.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_, l| {
+                    let found = ext_list(l).into_iter().find(|e| ext_info(e).id == id);
+                    let after = next.clone();
+                    let rest = jobs.clone();
+                    let done = match (found, on) {
+                        (Some(e), Some(on)) => e.Enable(on, &BrowserExtensionEnableCompletedHandler::create(Box::new(move |_| {
+                            run_ext(after, rest);
+                            Ok(())
+                        }))),
+                        (Some(e), None) => e.Remove(&BrowserExtensionRemoveCompletedHandler::create(Box::new(move |_| {
+                            run_ext(after, rest);
+                            Ok(())
+                        }))),
+                        (None, _) => Err(windows::core::Error::empty()),
+                    };
+                    if done.is_err() {
+                        run_ext(next, jobs);
+                    }
+                    Ok(())
+                })))
+            }
+        }
+    };
+    if r.is_err() {
+        push(Ev::ExtList(None));
     }
 }
 

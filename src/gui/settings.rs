@@ -121,6 +121,7 @@ fn glyph(key: &str) -> char {
         "gpc" => '\u{E8D7}',
         "cookies" => '\u{E77B}',
         "import" => '\u{E896}',
+        "extensions" | "extension" => '\u{EA86}',
         // sections
         "look" => '\u{E790}',
         "tabs" => '\u{E8A9}',
@@ -131,7 +132,7 @@ fn glyph(key: &str) -> char {
 }
 
 /// A setting's tile, its words, and its control, as one line of a card.
-fn line(key: &str, title: &str, detail: &str, control: &str) -> String {
+pub(super) fn line(key: &str, title: &str, detail: &str, control: &str) -> String {
     let detail = if detail.is_empty() { String::new() } else { format!("<span>{}</span>", esc(detail)) };
     format!("<div class=row><i class=g>{}</i><div class=t><b>{}</b>{detail}</div><div class=cs>{control}</div></div>", glyph(key), esc(title))
 }
@@ -222,15 +223,15 @@ fn control(r: &Row, p: &prefs::Prefs, s: &Skin, section: &str) -> String {
 }
 
 /// The page: one section, or everything that matches `find`.
-pub(super) fn html(find: &str, section: &str) -> String {
+pub(super) fn html(find: &str, section: &str, extensions: &str) -> String {
     let s = sk();
     let p = prefs::get();
     let q = find.trim().to_lowercase();
     let all = sections();
-    let section = if all.iter().any(|x| x.0 == section) || section == "keys" { section } else { "look" };
+    let section = if all.iter().any(|x| x.0 == section) || section == "keys" || section == "extensions" { section } else { "look" };
     let matches = |t: &str, d: &str| q.split_whitespace().all(|w| t.to_lowercase().contains(w) || d.to_lowercase().contains(w));
     let mut nav = String::new();
-    for (id, name) in all.iter().map(|x| (x.0, x.1)).chain([("keys", "Keys")]) {
+    for (id, name) in all.iter().map(|x| (x.0, x.1)).chain([("extensions", "Extensions"), ("keys", "Keys")]) {
         let g = glyph(id);
         if q.is_empty() && id == section {
             nav.push_str(&format!("<b class=nav><i class=ng>{g}</i>{name}</b>"));
@@ -265,6 +266,9 @@ pub(super) fn html(find: &str, section: &str) -> String {
             body.push_str(&line(r.key, r.title, r.detail, &control(r, &p, &s, id)));
         }
         body.push_str("</div>");
+    }
+    if (q.is_empty() && section == "extensions") || (!q.is_empty() && matches("extensions chrome add-ons plugins", "")) {
+        body.push_str(extensions);
     }
     let keys: Vec<&(&str, &str)> = KEYS.iter().filter(|(k, d)| if q.is_empty() { section == "keys" } else { matches(k, d) }).collect();
     if !keys.is_empty() {
@@ -334,6 +338,8 @@ select {{ font-size: 12.5px; padding: 4px 9px; border: 1px solid {line}; border-
 .mc i {{ display: block; height: 4px; width: 85%; border-radius: 2px; margin-bottom: 5px; }}
 .mk {{ flex: 1 1 auto; margin: 5px 5px 5px 0; border-radius: 5px; }}
 .k {{ font-size: 11.5px; color: {muted}; padding: 2px 7px; border: 1px solid {line}; border-radius: 5px; }}
+.paste {{ width: 100%; box-sizing: border-box; margin-top: 10px; font-size: 12.5px; padding: 7px 10px; border: 1px solid {line}; border-radius: 8px; background: {page}; color: {text}; }}
+.cs .sw {{ margin-left: 8px; vertical-align: middle; }}
 .btn {{ display: inline-block; font-size: 12.5px; padding: 5px 11px; border: 1px solid {line}; border-radius: 7px; color: {text}; text-decoration: none; }}
 .none {{ color: {muted}; }}
 </style></head><body><div class=wrap><aside><h1>Settings</h1><form action="https://kamaitachi.local/settings"><input name=q value="{find}" placeholder="Find a setting"></form>{nav}</aside><main>{body}</main></div></body></html>"#,
@@ -365,7 +371,8 @@ impl App {
         let keep = if same { t.scroll } else { 0.0 };
         t.full_mode = false;
         t.url = if find.is_empty() { format!("{SETTINGS}?s={section}") } else { format!("{SETTINGS}?q={}", crate::url::encode(find)) };
-        self.show_html(i, &html(find, section), "Settings");
+        let ext = self.extensions_html();
+        self.show_html(i, &html(find, section, &ext), "Settings");
         let t = &mut self.tabs[i];
         t.scroll = keep;
         t.target = keep;
