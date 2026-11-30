@@ -77,7 +77,7 @@ impl App {
         let cw = self.column_w();
         let x = if p.side == Side::Left && cw > 0.0 { cw } else { g };
         let right = if p.side == Side::Right && cw > 0.0 { w - cw } else { w - g };
-        let top = if p.side == Side::Top && !self.column_hidden { STRIP } else { g };
+        let top = if p.side == Side::Top && !self.column_hidden { STRIP } else { g.max(self.band()) };
         let b = Rect::new(x, top, (right - x).max(1.0), (h - top - g).max(1.0));
         if let (Some(right), Some(s)) = (self.pane_of(i), self.split.as_ref()) {
             let lw = ((b.w - CARD_GAP) * s.part).round();

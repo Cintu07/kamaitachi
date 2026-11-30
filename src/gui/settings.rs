@@ -48,6 +48,7 @@ fn sections() -> Vec<(&'static str, &'static str, Vec<Row>)> {
                 row("column", "Column width", "Ctrl+S puts the column away", list(&[("200", "Narrow"), ("232", "Normal"), ("280", "Wide"), ("340", "Wider")])),
                 row("autohide", "Hide the column until the mouse reaches the edge", "The page takes the whole window, and the tabs slide out over it", Kind::Switch),
                 row("darken", "Darken pages that stay light", "In Night, pages with no dark look of their own are darkened too", Kind::Switch),
+                row("title_bar", "Windows' title bar", "Off, the tabs reach the top of the window and its buttons sit beside them", Kind::Switch),
                 row("roomy", "Roomier tabs", "Taller rows and larger titles in the column", Kind::Switch),
                 row("card", "The page as a card", "A little room around the page, with rounded corners", Kind::Switch),
                 row("address", "Always show the address", "At the top of the column. Off, Ctrl+L brings it up", Kind::Switch),
@@ -105,6 +106,7 @@ fn glyph(key: &str) -> char {
         "autohide" | "contrast" => '\u{E890}',
         "darken" | "dim_sleeping" | "sleep_after" => '\u{E708}',
         "roomy" => '\u{E8FD}',
+        "title_bar" => '\u{E737}',
         "card" => '\u{E7C3}',
         "address" => '\u{E774}',
         "loading_line" => '\u{E72C}',
@@ -405,6 +407,9 @@ impl App {
     /// Puts the settings into effect.
     pub(super) fn apply_prefs(&mut self) {
         let p = prefs::get();
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         skin::refresh();
         crate::url::set_search(SEARCH[p.search].1);
         crate::web::block::set_on(p.block_ads);

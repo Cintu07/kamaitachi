@@ -27,6 +27,7 @@ mod strip;
 mod split;
 mod tabs;
 mod welcome;
+mod window;
 pub mod full;
 pub mod gpu;
 pub mod image;
@@ -220,6 +221,9 @@ impl Tab {
 enum Hit {
     None,
     Divider,
+    WinMin,
+    WinMax,
+    WinClose,
     OfferKeep,
     OfferNever,
     /// a tab group's heading in the column
@@ -429,6 +433,7 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
         if memlog {
             eprintln!("mem: window {:.1}", private_mb());
         }
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
         let (px, py) = if std::env::var("HAYATE_SHOT").is_ok() { (-32000, -32000) } else { (60, 40) };
         let _ = SetWindowPos(hwnd, None, px, py, (ww as f32 * scale) as i32, (wh as f32 * scale) as i32, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -578,11 +583,24 @@ fn key_down(vk: VIRTUAL_KEY) -> bool {
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        if msg == WM_NCCALCSIZE
+            && let Some(r) = window::calc_size(hwnd, wp, lp)
+        {
+            return r;
+        }
         if APP.is_null() {
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
         let app = &mut *APP;
         match msg {
+            WM_NCHITTEST => {
+                let r = DefWindowProcW(hwnd, msg, wp, lp);
+                // Windows' own borders on the sides and bottom stay its own
+                if r.0 as u32 != HTCLIENT {
+                    return r;
+                }
+                app.hit_test(lp).unwrap_or(r)
+            }
             WM_DESTROY => {
                 app.save_session();
                 save_cookies();
@@ -673,7 +691,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 if (lp.0 & 0xFFFF) as u32 == HTCLIENT {
                     let c = if app.over == Some(true) {
                         IDC_IBEAM
-                    } else if app.over == Some(false) || app.hover_link.is_some() || matches!(app.hover, Hit::Tab(_) | Hit::Close(_) | Hit::NewTab | Hit::Back | Hit::Fwd | Hit::Reload | Hit::Engine | Hit::Settings | Hit::Mute(_) | Hit::Suggest(_) | Hit::Star | Hit::Page(_) | Hit::Space(_) | Hit::NewSpace | Hit::Playing(_) | Hit::Group(_)) {
+                    } else if app.over == Some(false) || app.hover_link.is_some() || matches!(app.hover, Hit::Tab(_) | Hit::Close(_) | Hit::NewTab | Hit::Back | Hit::Fwd | Hit::Reload | Hit::Engine | Hit::Settings | Hit::Mute(_) | Hit::Suggest(_) | Hit::Star | Hit::Page(_) | Hit::Space(_) | Hit::NewSpace | Hit::Playing(_) | Hit::Group(_) | Hit::WinMin | Hit::WinMax | Hit::WinClose) {
                         IDC_HAND
                     } else if app.hover == Hit::Divider || app.dragging_split {
                         IDC_SIZEWE
@@ -2381,6 +2399,7 @@ impl App {
                 self.update_views();
             }
             Hit::Engine => self.toggle_engine(),
+            Hit::WinMin | Hit::WinMax | Hit::WinClose => self.window_button(self.hit(x, y)),
             Hit::Space(n) => self.go_space(n),
             Hit::OfferKeep => self.answer_offer(true),
             Hit::OfferNever => self.answer_offer(false),
@@ -2542,6 +2561,7 @@ impl App {
         self.draw_peek_bar();
         self.draw_loading();
         self.draw_column();
+        self.draw_window_buttons();
         self.draw_tab_drag();
         self.draw_notes();
         self.draw_offer();

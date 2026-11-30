@@ -36,7 +36,8 @@ impl App {
             return;
         }
         let (p, s) = (prefs::get(), sk());
-        let w = self.w as f32 / self.scale;
+        // the window's own buttons take the far right
+        let w = self.w as f32 / self.scale - self.buttons_width();
         let hover = self.hover;
         let ty = (STRIP - ROW) / 2.0;
         // back, forward and reload

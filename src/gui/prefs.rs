@@ -70,6 +70,8 @@ pub struct Prefs {
     pub gpc: bool,
     /// offer to keep passwords, in both engines
     pub passwords: bool,
+    /// Windows draws its own title bar above the window
+    pub title_bar: bool,
     /// percent
     pub zoom: u32,
 }
@@ -120,6 +122,7 @@ impl Default for Prefs {
             clean_links: true,
             gpc: true,
             passwords: true,
+            title_bar: false,
             zoom: 100,
         }
     }
@@ -237,6 +240,7 @@ impl Prefs {
             "clean_links" => self.clean_links,
             "gpc" => self.gpc,
             "passwords" => self.passwords,
+            "title_bar" => self.title_bar,
             _ => return None,
         })
     }
@@ -315,6 +319,7 @@ impl Prefs {
                     "clean_links" => &mut self.clean_links,
                     "gpc" => &mut self.gpc,
                     "passwords" => &mut self.passwords,
+                    "title_bar" => &mut self.title_bar,
                     _ => return false,
                 };
                 *slot = b;
