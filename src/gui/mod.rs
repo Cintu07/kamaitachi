@@ -11,6 +11,7 @@ mod menu;
 mod motion;
 mod colour;
 mod design;
+mod drag;
 mod pick;
 mod places;
 mod prefs;
@@ -252,6 +253,8 @@ struct App {
     /// two tabs side by side
     split: Option<split::Split>,
     spaces: Vec<spaces::Space>,
+    /// a tab held down with the mouse, which may be carried somewhere
+    tab_drag: Option<drag::TabDrag>,
     /// the space being named in the address field
     renaming_space: Option<usize>,
     /// the space the window's caption was last coloured for
@@ -422,6 +425,7 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             split: None,
             dragging_split: false,
             spaces: spaces::load(),
+            tab_drag: None,
             renaming_space: None,
             caption_space: 0,
             hover_link: None,
@@ -650,6 +654,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             WM_LBUTTONUP => {
                 app.end_split_drag();
+                if app.drop_tab(lo(lp), hi(lp)) {
+                    app.pressed = None;
+                    return LRESULT(0);
+                }
                 if app.pressed.take().is_some() {
                     app.render();
                 }
@@ -2154,7 +2162,7 @@ impl App {
 
     fn mouse_move(&mut self, x: f32, y: f32) {
         self.mouse = (x, y);
-        if self.drag_split(x) {
+        if self.drag_split(x) || self.carry_tab(x, y) {
             return;
         }
         if self.edge_reveal(x) {
@@ -2199,6 +2207,7 @@ impl App {
         self.last_click = (if double { t - std::time::Duration::from_secs(9).min(t.elapsed()) } else { Instant::now() }, x, y);
         match self.hit(x, y) {
             Hit::Tab(i) => {
+                self.press_tab(i, x, y);
                 self.blur();
                 self.cur = i;
                 self.addr_focused = false;
@@ -2363,6 +2372,7 @@ impl App {
         self.draw_peek_bar();
         self.draw_loading();
         self.draw_column();
+        self.draw_tab_drag();
         self.draw_notes();
         self.draw_address();
         self.draw_menu();

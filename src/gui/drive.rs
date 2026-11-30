@@ -5,7 +5,7 @@
 //! HAYATE_DO="on q; type weasel; key enter" searches. The steps are: `on NAME` (click the
 //! control with that name), `click X Y` and `move X Y` (page css px from the top of the
 //! window's page),
-//! `type TEXT`, and `key` with enter, tab, escape, up, down, back, ctrl+a and so on.
+//! `up` (the button comes up where the mouse is), `type TEXT`, and `key` with enter, tab, escape, up, down, back, ctrl+a and so on.
 
 use super::*;
 
@@ -40,6 +40,13 @@ impl App {
                 if let Some((x, y)) = rest.split_once(' ').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))) {
                     self.mouse_move(ox + x * k, oy + y * k);
                 }
+            }
+            // the button comes up where the mouse is, ending a carry
+            "up" => {
+                let (x, y) = self.mouse;
+                self.end_split_drag();
+                self.drop_tab(x, y);
+                self.pressed = None;
             }
             "shift-click" | "right" => {
                 let (k, (ox, oy)) = (self.k(), self.page_origin());
