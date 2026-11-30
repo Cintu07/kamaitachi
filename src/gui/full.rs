@@ -155,16 +155,16 @@ pub fn wire(ctl: &ICoreWebView2Controller, tab: u64, env: Option<ICoreWebView2En
         wv.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |w, args| {
                 let (Some(w), Some(a), Some(env)) = (w, args, env.as_ref()) else { return Ok(()) };
-                let Some(b) = crate::web::block::get() else { return Ok(()) };
                 let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                 a.ResourceContext(&mut ctx)?;
                 if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT {
                     return Ok(());
                 }
+                let page = host_of(&source(&w));
+                let Some(b) = crate::web::block::get_for(&page) else { return Ok(()) };
                 let mut p = PWSTR::null();
                 a.Request()?.Uri(&mut p)?;
                 let url = take_pwstr(p);
-                let page = host_of(&source(&w));
                 if b.blocks(&url, &page, kind_of(ctx)) {
                     let resp = env.CreateWebResourceResponse(None, 403, windows::core::w!("Blocked"), windows::core::w!(""))?;
                     a.SetResponse(&resp)?;
@@ -180,7 +180,7 @@ pub fn wire(ctl: &ICoreWebView2Controller, tab: u64, env: Option<ICoreWebView2En
                 let Some(w) = w else { return Ok(()) };
                 let host = host_of(&source(&w));
                 let mut css = crate::web::hide::css(&host);
-                if let Some(b) = crate::web::block::get() {
+                if let Some(b) = crate::web::block::get_for(&host) {
                     css.push_str(&b.site_hiding(&host));
                 }
                 if !css.is_empty() {
@@ -369,6 +369,17 @@ pub fn mute(wv: &ICoreWebView2, on: bool) {
         unsafe {
             let _ = w8.SetIsMuted(on);
         }
+    }
+}
+
+/// Lifts the page's video into a picture-in-picture window, which stays above every
+/// other. It goes through the DevTools protocol because a page only grants that to a
+/// script run as if the person had clicked, and ExecuteScript is not one.
+pub fn float_video(wv: &ICoreWebView2) {
+    const JS: &str = "(()=>{const v=[...document.querySelectorAll('video')].filter(v=>v.readyState>0);if(!v.length)return;if(document.pictureInPictureElement){document.exitPictureInPicture();return}const p=v.find(v=>!v.paused)||v.sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0];p.disablePictureInPicture=false;p.requestPictureInPicture()})()";
+    let params = format!("{{\"expression\":{},\"userGesture\":true}}", json_str(JS));
+    unsafe {
+        let _ = wv.CallDevToolsProtocolMethod(windows::core::w!("Runtime.evaluate"), &HSTRING::from(params), &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))));
     }
 }
 

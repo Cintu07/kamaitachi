@@ -16,6 +16,7 @@ mod places;
 mod prefs;
 mod settings;
 mod shell;
+mod sitecard;
 mod tabs;
 mod welcome;
 pub mod full;
@@ -145,6 +146,8 @@ struct Tab {
     pinned: bool,
     /// a card over another tab, opened with Shift+click; not in the column
     peek: bool,
+    /// a name you gave the tab, shown instead of its page's title
+    name: Option<String>,
 }
 
 impl Tab {
@@ -180,7 +183,17 @@ impl Tab {
             reading: false,
             pinned: false,
             peek: false,
+            name: None,
         }
+    }
+
+    /// What the tab is called: the name you gave it, or its page's title.
+    fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.title)
+    }
+
+    fn host(&self) -> String {
+        host_of(&self.url)
     }
 }
 
@@ -225,6 +238,8 @@ struct App {
     hover: Hit,
     /// the button the mouse is held down on, which gives a little under it
     pressed: Option<Hit>,
+    /// the tab being named in the address field
+    renaming: Option<u64>,
     hover_link: Option<String>,
     hits: Vec<(Rect, Hit)>,
     /// the address being typed
@@ -386,6 +401,7 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             mouse: (0.0, 0.0),
             hover: Hit::None,
             pressed: None,
+            renaming: None,
             hover_link: None,
             hits: Vec::new(),
             edit: Edit::default(),
@@ -770,7 +786,7 @@ fn load_page(req: load::Request, vw: f32, vh: f32, dpr: f32, tab: u64, seq: u64,
         // images: fetch in parallel, read their sizes, lay out again
         let urls: Vec<String> = images.urls.iter().take(400).cloned().collect();
         let mut blocked = doc.blocked;
-        let urls: Vec<String> = match crate::web::block::get() {
+        let urls: Vec<String> = match crate::web::block::get_for(&doc.url.host) {
             Some(b) => urls
                 .into_iter()
                 .map(|u| {
@@ -992,7 +1008,7 @@ impl App {
         if !self.tabs[i].pinned && !self.tabs[i].peek {
             let after = (0..i).rev().find(|&j| !self.tabs[j].pinned && !self.tabs[j].peek).map_or(0, |j| self.tabs[j].id);
             let t = &self.tabs[i];
-            self.motion.ghosts.push(motion::Ghost { title: t.title.clone(), letter: shell::letter_of(t), after, at: Instant::now() });
+            self.motion.ghosts.push(motion::Ghost { title: t.label().to_string(), letter: shell::letter_of(t), after, at: Instant::now() });
         }
         self.tabs.remove(i);
         if self.tabs.is_empty() {
@@ -1148,7 +1164,8 @@ impl App {
         let budget: f32 = std::env::var("HAYATE_BUDGET_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(500.0);
         let total = private_mb() + self.full_mb;
         let cur = self.cur;
-        let mut idle: Vec<(usize, Instant)> = self.tabs.iter().enumerate().filter(|(i, t)| *i != cur && t.full.is_some()).map(|(i, t)| (i, t.used)).collect();
+        let awake: Vec<bool> = self.tabs.iter().map(|t| crate::web::sites::has(&t.host(), "awake")).collect();
+        let mut idle: Vec<(usize, Instant)> = self.tabs.iter().enumerate().filter(|(i, t)| *i != cur && t.full.is_some() && !awake[*i]).map(|(i, t)| (i, t.used)).collect();
         idle.sort_by_key(|x| x.1);
         if total > budget * 0.9
             && let Some(&(i, _)) = idle.first()
@@ -1163,15 +1180,15 @@ impl App {
                     self.park(i);
                 }
             }
-            for i in 0..self.tabs.len() {
-                if i != cur && self.tabs[i].used.elapsed().as_secs() > rest {
+            for (i, &keep) in awake.iter().enumerate() {
+                if i != cur && !keep && self.tabs[i].used.elapsed().as_secs() > rest {
                     self.sleep_lite(i);
                 }
             }
         }
         let gone = p.close_after as u64 * 3600;
         if gone > 0 {
-            let old: Vec<u64> = self.tabs.iter().enumerate().filter(|(i, t)| *i != cur && !t.pinned && !t.peek && t.used.elapsed().as_secs() > gone).map(|(_, t)| t.id).collect();
+            let old: Vec<u64> = self.tabs.iter().enumerate().filter(|(i, t)| *i != cur && !t.pinned && !t.peek && !awake[*i] && t.used.elapsed().as_secs() > gone).map(|(_, t)| t.id).collect();
             for id in old {
                 if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
                     self.close_tab(i);
@@ -1463,6 +1480,24 @@ impl App {
                 places::toggle_mark(&crate::url::percent_decode(u), "");
                 return self.show_place(i, "bookmarks", "", false);
             }
+            if let Some(h) = rest.strip_prefix("hidden?h=") {
+                return self.show_hidden_page(i, &crate::url::percent_decode(h));
+            }
+            if let Some(q) = rest.strip_prefix("unhide?") {
+                let mut host = String::new();
+                let mut n = usize::MAX;
+                for kv in q.split('&') {
+                    match kv.split_once('=') {
+                        Some(("h", v)) => host = crate::url::percent_decode(v),
+                        Some(("n", v)) => n = v.parse().unwrap_or(usize::MAX),
+                        _ => {}
+                    }
+                }
+                if crate::web::hide::remove(&host, n) {
+                    self.say("it will show again next time the page loads");
+                }
+                return self.show_hidden_page(i, &host);
+            }
             if rest == "clearhistory" {
                 places::clear_history();
                 self.say("history cleared");
@@ -1596,7 +1631,7 @@ impl App {
 
     fn update_title(&self) {
         if let Some(t) = self.tabs.get(self.cur) {
-            let s: Vec<u16> = t.title.encode_utf16().chain(Some(0)).collect();
+            let s: Vec<u16> = t.label().encode_utf16().chain(Some(0)).collect();
             unsafe {
                 let _ = SetWindowTextW(self.hwnd, PCWSTR(s.as_ptr()));
             }
@@ -1765,6 +1800,7 @@ impl App {
         let url = self.tab().url.clone();
         let shown = if url == START { String::new() } else { url };
         self.blur();
+        self.renaming = None;
         self.edit = Edit::new(&shown);
         self.edit.select_all();
         if !self.addr_focused {
@@ -1901,6 +1937,13 @@ impl App {
                 VK_E if shift => self.toggle_engine(),
                 VK_T if shift => self.reopen_closed(),
                 VK_H if shift => self.start_pick(),
+                VK_U if shift => self.show_hidden(),
+                VK_P if shift => self.float_video(),
+                VK_OEM_4 | VK_OEM_6 if shift => {
+                    let n = self.tabs.len();
+                    let to = if vk == VK_OEM_4 { (self.cur + n - 1) % n } else { (self.cur + 1) % n };
+                    self.pick_tab(to);
+                }
                 VK_R if shift => self.toggle_reading(),
                 VK_K if !shift => self.focus_addr(),
                 VK_F if !shift => self.open_find(),
@@ -1960,9 +2003,8 @@ impl App {
                 VK_R => self.reload(),
                 VK_TAB => {
                     let n = self.tabs.len();
-                    self.cur = if shift { (self.cur + n - 1) % n } else { (self.cur + 1) % n };
-                    self.update_title();
-                    self.update_views();
+                    let to = if shift { (self.cur + n - 1) % n } else { (self.cur + 1) % n };
+                    self.pick_tab(to);
                 }
                 VK_OEM_PLUS | VK_ADD => self.set_zoom(self.zoom * 1.1),
                 VK_OEM_MINUS | VK_SUBTRACT => self.set_zoom(self.zoom / 1.1),

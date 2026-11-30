@@ -346,7 +346,7 @@ impl App {
             if fa > 0.0 {
                 let t = &self.tabs[i];
                 let (asleep, full, muted) = (t.asleep || (t.page.is_none() && t.dl.is_none() && !t.full_mode && t.url != START), t.full.is_some(), t.muted);
-                let title = t.title.clone();
+                let title = t.label().to_string();
                 let letter = Self::letter(t);
                 let sq = Rect::new(r.x + LEAD, r.y + (r.h - MARK) / 2.0, MARK, MARK);
                 self.rect(sq, motion::fade(if cur { s.field } else { design::tile_live() }, fa), 4.0);
@@ -528,6 +528,9 @@ impl App {
 
     /// What the field offers under what was typed.
     pub(super) fn suggestions(&self) -> Vec<Suggest> {
+        if self.renaming.is_some() {
+            return Vec::new();
+        }
         let q = self.edit.text();
         let q = q.trim();
         let mut v = Vec::new();
@@ -591,8 +594,9 @@ impl App {
             self.rect(Rect::new(tx + a, ty, z - a, th), [ac[0], ac[1], ac[2], 60], 3.0);
         }
         let text_y = r.y + (FIELD_H - FIELD_TEXT * 1.33) / 2.0;
+        let hint = if self.renaming.is_some() { "Name this tab, or leave it empty for the page's title" } else { "Search or type an address" };
         if shown.is_empty() {
-            self.label("Search or type an address", tx, text_y, FIELD_TEXT, 400, s.faint, r.w - FIELD_INSET - FIELD_PAD, UI_FONT);
+            self.label(hint, tx, text_y, FIELD_TEXT, 400, s.faint, r.w - FIELD_INSET - FIELD_PAD, UI_FONT);
         } else {
             self.label(&shown, tx, text_y, FIELD_TEXT, 400, s.text, r.w - FIELD_INSET - FIELD_PAD, UI_FONT);
         }
@@ -621,7 +625,7 @@ impl App {
                     Some((site, _)) => ('\u{E721}', q.split_once(' ').map_or(q.clone(), |x| x.1.to_string()), format!("Search {site}")),
                     None => ('\u{E721}', q.clone(), format!("Search {engine}")),
                 },
-                Suggest::Tab(t) => ('\u{E8A5}', self.tabs[*t].title.clone(), "Switch to tab".to_string()),
+                Suggest::Tab(t) => ('\u{E8A5}', self.tabs[*t].label().to_string(), "Switch to tab".to_string()),
                 Suggest::Place(u, t, m) => (if *m { '\u{E735}' } else { '\u{E81C}' }, if t.is_empty() { u.trim_start_matches("https://").to_string() } else { t.clone() }, u.trim_start_matches("https://").split('/').next().unwrap_or("").trim_start_matches("www.").to_string()),
             };
             let ink = motion::fade(s.text, lt);
@@ -638,6 +642,7 @@ impl App {
         match vk {
             VK_DOWN if n > 0 => self.addr_pick = (self.addr_pick + 1).min(n - 1),
             VK_UP => self.addr_pick = self.addr_pick.saturating_sub(1),
+            VK_RETURN if self.renaming.is_some() => self.finish_rename(),
             VK_RETURN => self.take_suggestion(self.addr_pick),
             VK_ESCAPE => self.addr_focused = false,
             _ => return false,

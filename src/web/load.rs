@@ -310,7 +310,7 @@ pub fn from_html(html: &str, url: Url, kind: u8) -> Doc {
         Link(String),
         Inline(String),
     }
-    let blocker = super::block::get();
+    let blocker = super::block::get_for(&url.host);
     let page_host = url.host.clone();
     let mut blocked = 0u32;
     let mut srcs: Vec<Src> = Vec::new();

@@ -57,6 +57,14 @@ pub fn set_on(on: bool) {
     ON.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The blocker for a page on `host`: none where you let that site's ads through.
+pub fn get_for(host: &str) -> Option<Arc<Blocker>> {
+    if super::sites::has(host, "ads") {
+        return None;
+    }
+    get()
+}
+
 /// The blocker every tab shares, unless blocking is switched off.
 pub fn get() -> Option<Arc<Blocker>> {
     if off() || !ON.load(std::sync::atomic::Ordering::Relaxed) {

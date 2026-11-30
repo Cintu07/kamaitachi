@@ -52,6 +52,23 @@ pub fn add(host: &str, selector: &str) {
     }
 }
 
+/// What is hidden on this host, oldest first.
+pub fn list(host: &str) -> Vec<String> {
+    let k = key(host);
+    rules().lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(h, _)| *h == k).map(|(_, s)| s.clone()).collect()
+}
+
+/// Brings back the `n`th thing hidden on this host, counting as `list` does. Returns
+/// whether there was one.
+pub fn remove(host: &str, n: usize) -> bool {
+    let k = key(host);
+    let mut v = rules().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(i) = v.iter().enumerate().filter(|(_, (h, _))| *h == k).map(|(i, _)| i).nth(n) else { return false };
+    v.remove(i);
+    save(&v);
+    true
+}
+
 /// Brings back the last thing hidden on this host. Returns whether there was one.
 pub fn undo(host: &str) -> bool {
     let k = key(host);

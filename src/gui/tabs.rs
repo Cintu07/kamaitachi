@@ -41,7 +41,8 @@ impl App {
         for t in self.tabs.iter().filter(|t| !t.peek) {
             // a tab still asleep keeps the place it had; a pinned one says so with a p
             let at = t.restore.filter(|_| t.asleep).unwrap_or(t.scroll);
-            out.push_str(&format!("{}{:.0}\t{}\n", if t.pinned { "p" } else { "" }, at, if t.url.is_empty() { START } else { &t.url }));
+            let name = t.name.as_deref().map(|n| format!("\t{}", n.replace(['\t', '\n'], " "))).unwrap_or_default();
+            out.push_str(&format!("{}{:.0}\t{}{name}\n", if t.pinned { "p" } else { "" }, at, if t.url.is_empty() { START } else { &t.url }));
         }
         let _ = std::fs::write(session_file(), out);
     }
@@ -59,6 +60,8 @@ impl App {
             let id = self.next_id;
             self.next_id += 1;
             let mut t = Tab::new(id);
+            let (b, name) = b.split_once('\t').map_or((b, None), |(u, n)| (u, Some(n.to_string())));
+            t.name = name.filter(|n| !n.is_empty());
             t.url = b.to_string();
             t.title = if b == START { "New tab".into() } else { host_of(b).trim_start_matches("www.").to_string() };
             t.pinned = a.starts_with('p');

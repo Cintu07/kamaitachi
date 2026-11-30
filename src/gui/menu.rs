@@ -24,6 +24,11 @@ pub(super) enum Act {
     NewTab,
     Peek,
     CopyLink,
+    Rename,
+    KeepAwake,
+    LetSleep,
+    AllowAds,
+    BlockAds,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -74,6 +79,20 @@ impl App {
                 }
                 if i != self.cur && !t.full_mode && t.page.is_some() {
                     v.push(("Let it sleep", Act::Sleep));
+                }
+                v.push(("Rename", Act::Rename));
+                let host = t.host();
+                if !host.is_empty() && host != "kamaitachi.local" {
+                    if crate::web::sites::has(&host, "awake") {
+                        v.push(("Let this site sleep", Act::LetSleep));
+                    } else {
+                        v.push(("Keep this site awake", Act::KeepAwake));
+                    }
+                    if crate::web::sites::has(&host, "ads") {
+                        v.push(("Block ads on this site", Act::BlockAds));
+                    } else {
+                        v.push(("Allow ads on this site", Act::AllowAds));
+                    }
                 }
                 v.extend([("Bookmark", Act::Bookmark), ("Copy address", Act::CopyAddress), ("Close", Act::Close), ("Close other tabs", Act::CloseOthers)]);
                 v
@@ -160,6 +179,21 @@ impl App {
                         self.copy(&u);
                     }
                     Act::Close => self.close_tab(i),
+                    Act::Rename => self.start_rename(i),
+                    Act::KeepAwake | Act::LetSleep => {
+                        let on = act == Act::KeepAwake;
+                        crate::web::sites::set(&self.tabs[i].host(), "awake", on);
+                        self.say(if on { "this site stays awake, it won't sleep or close by itself" } else { "this site sleeps like the others" });
+                    }
+                    Act::AllowAds | Act::BlockAds => {
+                        let on = act == Act::AllowAds;
+                        crate::web::sites::set(&self.tabs[i].host(), "ads", on);
+                        self.say(if on { "ads allowed here, reloading" } else { "blocking ads here again, reloading" });
+                        let keep = self.cur;
+                        self.cur = i;
+                        self.reload();
+                        self.cur = keep;
+                    }
                     Act::CloseOthers => {
                         let ids: Vec<u64> = self.tabs.iter().filter(|t| t.id != *id && !t.pinned && !t.peek).map(|t| t.id).collect();
                         for other in ids {

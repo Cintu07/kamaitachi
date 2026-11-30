@@ -176,7 +176,7 @@ pub(super) fn local_offset() -> i64 {
     (d.clamp(-14 * 60, 14 * 60)) * 60
 }
 
-fn esc(s: &str) -> String {
+pub(super) fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -195,7 +195,7 @@ fn carded(rows: &str) -> String {
     out + "</div>"
 }
 
-fn page(title: &str, action: &str, find: &str, hint: &str, rows: &str, extra: &str) -> String {
+pub(super) fn page(title: &str, action: &str, find: &str, hint: &str, rows: &str, extra: &str) -> String {
     let s = sk();
     let hex = |c: Rgba| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
     format!(
@@ -219,8 +219,9 @@ form + .card {{ margin-top: 18px; }}
 .row a.x {{ flex: 0 0 auto; font-size: 12px; color: {muted}; margin-left: 6px; padding: 4px 9px; border: 1px solid {line}; border-radius: 7px; text-decoration: none; }}
 .btn {{ display: inline-block; font-size: 12.5px; padding: 5px 11px; border: 1px solid {line}; border-radius: 7px; color: {text}; text-decoration: none; margin-top: 22px; }}
 .none {{ color: {muted}; margin: 18px 2px; }}
-</style></head><body><main><h1>{title}</h1><form action="{action}"><input name=q value="{find}" placeholder="{hint}"></form>{rows}{extra}</main></body></html>"#,
+</style></head><body><main><h1>{title}</h1>{form}{rows}{extra}</main></body></html>"#,
         rows = carded(rows),
+        form = if action.is_empty() { String::new() } else { format!("<form action=\"{action}\"><input name=q value=\"{}\" placeholder=\"{hint}\"></form>", esc(find)) },
         page = hex(if s.light { [0xfb, 0xfa, 0xf7, 255] } else { s.field }),
         field = hex(s.field),
         text = hex(s.text),
@@ -228,7 +229,6 @@ form + .card {{ margin-top: 18px; }}
         line = hex(s.hairline),
         wash = hex(super::design::mix(s.field, s.wash, 0.8)),
         glyph = hex(super::design::mix(s.field, s.text, 0.78)),
-        find = esc(find),
     )
 }
 
