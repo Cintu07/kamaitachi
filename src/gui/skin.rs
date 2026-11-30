@@ -26,7 +26,7 @@ pub struct Skin {
     pub accent: Rgba,
     /// the accent strong enough for text and the caret
     pub ink: Rgba,
-    /// gold leaf, for the Greek key and small marks
+    /// gold leaf, for a kept bookmark's star
     pub gold: Rgba,
 }
 

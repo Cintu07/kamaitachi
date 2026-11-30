@@ -476,9 +476,6 @@ impl App {
         }
         let fx = x0 + PAD + 4.0 * (DOOR + DOOR_GAP) + 4.0;
         self.label(&cost, fx, fy + (DOOR - 12.0 * 1.33) / 2.0, 12.0, 400, s.muted, x0 + w - PAD - fx, UI_FONT);
-        if p.meander {
-            self.meander(x0 + 12.0, h - 9.0, w - 24.0, s.gold);
-        }
     }
 
     /// One of the small square buttons in the column: its shade under the pointer, a
@@ -508,28 +505,6 @@ impl App {
             Some(f) if t.full_mode => full::can(&f.wv),
             _ => (!t.back.is_empty(), !t.fwd.is_empty()),
         }
-    }
-
-    /// A band of Greek key, the running meander on temple friezes, `w` wide with its
-    /// foot at `y`. Each turn is a few one-pixel lines, so it costs nothing to keep.
-    pub(super) fn meander(&mut self, x: f32, y: f32, w: f32, c: Rgba) {
-        let u = 1.3;
-        let step = 6.0 * u;
-        let c = [c[0], c[1], c[2], 170];
-        let line = 0.9;
-        let turns = (w / step).floor() as i32;
-        let x0 = x + (w - turns as f32 * step) / 2.0;
-        // one turn on a grid of u: up, across, down, back in, and up a little
-        let segs: [(f32, f32, f32, f32); 5] = [(0.0, 0.0, 0.0, 5.0), (0.0, 5.0, 4.0, 5.0), (4.0, 5.0, 4.0, 2.0), (4.0, 2.0, 2.0, 2.0), (2.0, 2.0, 2.0, 3.0)];
-        for i in 0..turns {
-            let bx = x0 + i as f32 * step;
-            for (ax, ay, bx2, by) in segs {
-                let (l, r) = (bx + ax.min(bx2) * u, bx + ax.max(bx2) * u);
-                let (t, b) = (y - ay.max(by) * u, y - ay.min(by) * u);
-                self.rect(Rect::new(l, t, (r - l).max(line), (b - t).max(line)), c, 0.0);
-            }
-        }
-        self.rect(Rect::new(x0, y, turns as f32 * step, line), c, 0.0);
     }
 
     /// Faint veins through the marble of the column, drawn as soft lines.

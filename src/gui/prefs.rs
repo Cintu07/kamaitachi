@@ -33,8 +33,6 @@ pub struct Prefs {
     pub card: bool,
     pub address: bool,
     pub loading_line: bool,
-    /// a band of Greek key along the foot of the column
-    pub meander: bool,
     /// faint veins in the marble of the column
     pub veins: bool,
     pub contrast: bool,
@@ -98,7 +96,6 @@ impl Default for Prefs {
             card: true,
             address: true,
             loading_line: true,
-            meander: true,
             veins: true,
             contrast: false,
             welcomed: false,
@@ -220,7 +217,6 @@ impl Prefs {
             "card" => self.card,
             "address" => self.address,
             "loading_line" => self.loading_line,
-            "meander" => self.meander,
             "veins" => self.veins,
             "contrast" => self.contrast,
             "welcomed" => self.welcomed,
@@ -299,7 +295,6 @@ impl Prefs {
                     "card" => &mut self.card,
                     "address" => &mut self.address,
                     "loading_line" => &mut self.loading_line,
-                    "meander" => &mut self.meander,
                     "veins" => &mut self.veins,
                     "contrast" => &mut self.contrast,
                     "welcomed" => &mut self.welcomed,

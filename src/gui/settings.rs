@@ -57,7 +57,6 @@ fn sections() -> Vec<(&'static str, &'static str, Vec<Row>)> {
                 row("dim_sleeping", "Dim sleeping tabs", "A tab that has let its page go fades until you go to it", Kind::Switch),
                 row("tab_numbers", "Tab numbers while Ctrl is held", "Which tab each Ctrl+1 to Ctrl+9 picks", Kind::Switch),
                 row("contrast", "High contrast text", "Tab titles in full black or white, instead of grey", Kind::Switch),
-                row("meander", "Greek key", "A band of the running meander along the foot of the column", Kind::Switch),
                 row("veins", "Marble veins", "Faint veins through the marble, when it is not glass", Kind::Switch),
             ],
         ),
@@ -100,7 +99,7 @@ fn sections() -> Vec<(&'static str, &'static str, Vec<Row>)> {
 fn glyph(key: &str) -> char {
     match key {
         "theme" => '\u{E706}',
-        "accent" | "meander" | "veins" => '\u{E790}',
+        "accent" | "veins" => '\u{E790}',
         "glass" | "tint" => '\u{E81E}',
         "side" | "column" => '\u{E8A9}',
         "autohide" | "contrast" => '\u{E890}',

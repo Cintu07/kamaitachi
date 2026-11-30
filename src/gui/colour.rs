@@ -16,7 +16,7 @@
 //!    laurel and terracotta have the same weight on screen and any of them reads on
 //!    the card. Text on an accent clears 4.5:1 too.
 //! 4. Colour is kept for meaning: the accent marks focus, the tab you are on, what is
-//!    loading and what is chosen. Gold is only for the Greek key.
+//!    loading and what is chosen. Gold is only for a kept bookmark's star.
 
 use crate::web::Rgba;
 
