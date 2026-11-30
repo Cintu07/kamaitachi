@@ -198,7 +198,8 @@ impl App {
     fn act(&mut self, target: &Target, act: Act) {
         match target {
             Target::Link(url) => match act {
-                Act::NewTab => self.open_background(url),
+                Act::NewTab => self.open_link_behind(url),
+                Act::Peek if host_of(url) == OWN && self.front_site() != OWN => {}
                 Act::Peek => self.peek(url),
                 Act::CopyLink => self.copy(url),
                 _ => {}
@@ -337,6 +338,7 @@ impl App {
 
     /// Opens `url` in a card over the page you are on.
     pub(super) fn peek(&mut self, url: &str) {
+        let from = self.front_site();
         self.close_peek();
         let under = self.tabs[self.cur].id;
         let id = self.next_id;
@@ -347,7 +349,6 @@ impl App {
         self.peek_under = Some(under);
         self.motion.peek = Some(Instant::now());
         self.cur = self.tabs.len() - 1;
-        let from = host_of(&self.tabs[self.index_of(under).unwrap_or(0)].url);
         self.load_from(self.cur, url.to_string(), false, from);
         self.update_views();
     }

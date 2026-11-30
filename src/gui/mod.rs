@@ -217,6 +217,9 @@ impl Tab {
     }
 }
 
+/// The host of the pages the browser makes itself. Nothing is ever fetched from it.
+const OWN: &str = load::OWN;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     None,
@@ -577,6 +580,19 @@ fn hi(l: LPARAM) -> f32 {
     ((l.0 >> 16) & 0xFFFF) as i16 as f32
 }
 
+/// Whether the browser's own address `rest` may be opened, asked for by a page on the
+/// site `from` (empty for the address field, a restored tab or the command line).
+///
+/// Some of these addresses do things: add an extension, forget a password, clear the
+/// history. Those only run from a page the browser made itself. Anything else could
+/// hand us such an address: a site can ask for a new window on it, and a link in
+/// another program can start the browser with it. With no site behind it only the
+/// pages that just show something open, and a site can open none of them.
+fn may_open_own(rest: &str, from: &str) -> bool {
+    const PAGES: [&str; 8] = ["settings", "history", "bookmarks", "downloads", "passwords", "sitedata", "hidden", "welcome"];
+    from == OWN || (from.is_empty() && PAGES.contains(&rest.split('?').next().unwrap_or("")))
+}
+
 fn key_down(vk: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(vk.0 as i32) < 0 }
 }
@@ -731,7 +747,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_MBUTTONDOWN => {
                 app.mouse_move(lo(lp), hi(lp));
                 if let Some(l) = app.hover_link.clone().filter(|l| !l.starts_with(layout::PRESS)) {
-                    app.open_background(&l);
+                    app.open_link_behind(&l);
                 } else if let Hit::Tab(i) = app.hover {
                     app.close_tab(i);
                 }
@@ -1076,6 +1092,11 @@ impl App {
     }
 
     fn new_tab_in(&mut self, url: &str, space: usize) {
+        self.new_tab_from(url, space, String::new());
+    }
+
+    /// A new tab for an address a page on the site `from` asked for.
+    fn new_tab_from(&mut self, url: &str, space: usize, from: String) {
         let id = self.next_id;
         self.next_id += 1;
         let mut t = Tab::new(id);
@@ -1083,12 +1104,38 @@ impl App {
         self.tabs.push(t);
         self.motion.opened.push((id, Instant::now()));
         self.cur = self.tabs.len() - 1;
-        self.load(self.cur, url.to_string(), false);
+        self.load_from(self.cur, url.to_string(), false, from);
+    }
+
+    /// The site of the page in front, for what its links ask for. Only a page made here
+    /// counts as the browser's own, whatever the tab's address says.
+    fn front_site(&self) -> String {
+        let t = self.tab();
+        let own = t.own && !t.full_mode;
+        let host = match &t.page {
+            _ if own => OWN.to_string(),
+            Some(p) => p.doc.url.host.clone(),
+            None => host_of(&t.url),
+        };
+        if host.is_empty() || (host == OWN && !own) { "invalid.invalid".into() } else { host }
+    }
+
+    /// A link on the page in front, opened in a tab behind it.
+    fn open_link_behind(&mut self, url: &str) {
+        let from = self.front_site();
+        if host_of(url) != OWN || from == OWN {
+            self.open_behind(url, from);
+        }
     }
 
     fn open_background(&mut self, url: &str) {
+        self.open_behind(url, String::new());
+    }
+
+    fn open_behind(&mut self, url: &str, from: String) {
         let keep = self.cur;
-        self.new_tab(url);
+        let space = self.space();
+        self.new_tab_from(url, space, from);
         if prefs::get().beside && self.cur != keep + 1 {
             let t = self.tabs.pop().expect("the tab just made");
             self.tabs.insert(keep + 1, t);
@@ -1528,8 +1575,18 @@ impl App {
                         t.loading = on;
                     }
                 }
-                full::Ev::NewWindow { url } => {
-                    self.new_tab(&url);
+                full::Ev::NewWindow { url, from } => {
+                    let space = self.space();
+                    if url.starts_with("chrome-extension://") {
+                        // only an extension's own page may open another of them
+                        if from == "extension" {
+                            self.new_tab(START);
+                            let c = self.cur;
+                            self.load_full(c, url, false);
+                        }
+                    } else if host_of(&url) != OWN {
+                        self.new_tab_from(&url, space, from);
+                    }
                 }
                 full::Ev::Key { vk, alt } => {
                     self.key(VIRTUAL_KEY(vk as u16), Mods { ctrl: key_down(VK_CONTROL), shift: key_down(VK_SHIFT), alt });
@@ -1613,13 +1670,15 @@ impl App {
         self.tabs[i].asleep = false;
         self.session_changed();
         let mut req = req;
+        if req.url.host != OWN {
+            self.tabs[i].own = false;
+        }
         if prefs::get().clean_links && req.url.host != "kamaitachi.local" {
             req.url = req.url.without_trackers();
         }
         let url = if req.url.host == "hayate" { START.to_string() } else { req.url.full() };
         if let Some(rest) = url.strip_prefix("https://kamaitachi.local/") {
-            // another site's page may not change settings, with a link or a form
-            if !req.from.is_empty() && req.from != "kamaitachi.local" {
+            if !may_open_own(rest, &req.from) {
                 return;
             }
             if let Some(q) = rest.strip_prefix("settings") {
@@ -2464,15 +2523,15 @@ impl App {
                 } else if let Some(l) = self.hover_link.clone() {
                     if l.starts_with(layout::PRESS) {
                         self.press(&l);
-                    } else if host_of(&l) == "kamaitachi.local" && !self.tab().own {
+                    } else if host_of(&l) == OWN && self.front_site() != OWN {
                         // only pages made here may change settings
                     } else if m.shift && !self.peeking() {
                         self.peek(&l);
                     } else if m.ctrl {
-                        self.open_background(&l);
+                        self.open_link_behind(&l);
                     } else {
                         let c = self.cur;
-                        let from = host_of(&self.tab().url);
+                        let from = self.front_site();
                         self.load_from(c, l, true, from);
                     }
                 } else if let Some(f) = &self.tab().full {
@@ -2812,4 +2871,28 @@ fn write_bmp(path: &str, w: u32, h: u32, bgra: &[u8]) -> std::io::Result<()> {
     f.extend_from_slice(&[0u8; 24]);
     f.extend_from_slice(bgra);
     std::fs::write(path, f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_our_own_pages_run_actions() {
+        let actions = [
+            "ext?add=cjpalhdlnbpafiamejdnhcphjbkeiagm", "ext?remove=x", "pw?forget&s=a.com&u=b", "pw?copy&s=a.com&u=b", "pw?chromium",
+            "forgetsite?s=a.com", "forgetchromium", "forget", "clearhistory", "set?block_ads=off&s=privacy", "unhide?h=a.com&n=0",
+            "unmark?u=x", "openfile?f=x", "showfile?f=x", "import?from=Edge", "proceed?u=https://a.com/", "begin",
+        ];
+        for a in actions {
+            assert!(may_open_own(a, OWN), "{a} from our own page");
+            for from in ["", "example.com", "invalid.invalid", "extension", "evil.kamaitachi.local"] {
+                assert!(!may_open_own(a, from), "{a} from {from:?}");
+            }
+        }
+        for p in ["settings?s=look", "history", "passwords", "sitedata"] {
+            assert!(may_open_own(p, "") && may_open_own(p, OWN), "{p}");
+            assert!(!may_open_own(p, "example.com"), "{p} from a site");
+        }
+    }
 }

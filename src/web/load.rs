@@ -92,12 +92,19 @@ fn fetch(url: &Url, accept: &str, page_host: &str) -> Result<Fetched, String> {
     exchange(url, accept, page_host, false, None)
 }
 
+/// The host of the pages the browser makes itself. A .local name can be answered by
+/// anyone on the same network, so it is never fetched, not even after a redirect.
+pub const OWN: &str = "kamaitachi.local";
+
 fn exchange(url: &Url, accept: &str, from: &str, page: bool, body: Option<&(String, Vec<u8>)>) -> Result<Fetched, String> {
     let mut u = url.clone();
     let mut body = body;
     let origin = format!("https://{from}");
     let referer = format!("{origin}/");
     for _ in 0..12 {
+        if u.host == OWN {
+            return Err(format!("{OWN} is not a site"));
+        }
         let why = Purpose { from, page, post: body.is_some() };
         let cookie = cookies::header(&u.host, &u.path, why);
         let mut headers: Vec<(&str, &[u8])> = vec![("Accept", accept.as_bytes()), ("Accept-Language", b"en-US,en;q=0.8"), ("User-Agent", UA.as_bytes())];

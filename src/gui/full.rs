@@ -28,7 +28,9 @@ pub enum Ev {
     Url { tab: u64, url: String },
     Title { tab: u64, title: String },
     Loading { tab: u64, on: bool },
-    NewWindow { url: String },
+    /// a page asked for a new window: the address, and the site that asked ("extension"
+    /// for an extension's page). Never empty, which would mean you asked
+    NewWindow { url: String, from: String },
     Key { vk: u32, alt: bool },
     /// a jpeg of what the tab shows, kept for when it is parked
     Picture { tab: u64, jpeg: Vec<u8> },
@@ -138,6 +140,19 @@ const YT_SCRIPT: &str = r#"(()=>{if(!/(^|\.)youtube\.com$/.test(location.hostnam
 fn host_of(url: &str) -> String {
     let r = url.split("://").nth(1).unwrap_or(url);
     r.split(['/', '?', '#', ':']).next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// The site a new window was asked for by. A page with no site of its own, or one that
+/// claims ours, is a stranger.
+fn opener_site(url: &str) -> String {
+    let host = host_of(url);
+    if url.starts_with("chrome-extension://") {
+        "extension".into()
+    } else if host.is_empty() || host == crate::web::load::OWN || !url.starts_with("http") {
+        "invalid.invalid".into()
+    } else {
+        host
+    }
 }
 
 fn kind_of(c: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> crate::web::block::Kind {
@@ -270,13 +285,14 @@ pub fn wire(ctl: &ICoreWebView2Controller, tab: u64, env: Option<ICoreWebView2En
             &mut tok,
         )?;
         wv.add_NewWindowRequested(
-            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+            &NewWindowRequestedEventHandler::create(Box::new(move |w, args| {
                 if let Some(a) = args {
+                    let opener = w.map(|w| source(&w)).unwrap_or_default();
                     let mut p = PWSTR::null();
                     if a.Uri(&mut p).is_ok() {
                         let url = take_pwstr(p);
                         let _ = a.SetHandled(true);
-                        push(Ev::NewWindow { url });
+                        push(Ev::NewWindow { url, from: opener_site(&opener) });
                     }
                 }
                 Ok(())
@@ -710,4 +726,18 @@ pub fn is_app(host: &str) -> bool {
         let a = a.trim_start_matches("www.");
         h == a || h.ends_with(&format!(".{a}"))
     }) || (host == "www.google.com" || host == "google.com")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_window_always_has_a_site_or_a_stranger_behind_it() {
+        assert_eq!(opener_site("https://example.com/a"), "example.com");
+        assert_eq!(opener_site("chrome-extension://abc/popup.html"), "extension");
+        for odd in ["", "about:blank", "data:text/html,x", "https://kamaitachi.local/settings", "https://KAMAITACHI.local:443/"] {
+            assert_eq!(opener_site(odd), "invalid.invalid", "{odd}");
+        }
+    }
 }

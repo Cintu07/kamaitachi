@@ -215,6 +215,7 @@ fn carded(rows: &str) -> String {
 
 pub(super) fn page(title: &str, action: &str, find: &str, hint: &str, rows: &str, extra: &str) -> String {
     let s = sk();
+    let title = esc(title);
     let hex = |c: Rgba| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
     format!(
         r#"<!doctype html><html><head><title>{title}</title><style>

@@ -103,8 +103,9 @@ fn fields(mut b: &[u8]) -> Vec<(u64, &[u8])> {
     out
 }
 
-/// Splits a CRX3 file into its zip and the public key whose id is `id`.
-fn crx(bytes: &[u8], id: &str) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
+/// Splits a CRX3 file into its zip and the public key whose id is `id`. A package with
+/// no such key is not the extension that was asked for.
+fn crx(bytes: &[u8], id: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
     if bytes.len() < 12 || &bytes[..4] != b"Cr24" {
         return Err("the store did not send an extension".into());
     }
@@ -115,7 +116,7 @@ fn crx(bytes: &[u8], id: &str) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
     let len = u32::from_le_bytes(bytes[8..12].try_into().unwrap_or_default()) as usize;
     let header = bytes.get(12..12 + len).ok_or("a cut-off extension package")?;
     // the header's proofs (fields 2 and 3) each hold a public key (their field 1)
-    let key = fields(header).into_iter().filter(|(n, _)| *n == 2 || *n == 3).filter_map(|(_, proof)| fields(proof).into_iter().find(|(n, _)| *n == 1).map(|(_, k)| k.to_vec())).find(|k| id_of_key(k) == id);
+    let key = fields(header).into_iter().filter(|(n, _)| *n == 2 || *n == 3).filter_map(|(_, proof)| fields(proof).into_iter().find(|(n, _)| *n == 1).map(|(_, k)| k.to_vec())).find(|k| id_of_key(k) == id).ok_or("the package is not the extension that was asked for")?;
     Ok((bytes[12 + len..].to_vec(), key))
 }
 
@@ -178,11 +179,10 @@ pub(super) fn fetch(id: &str) -> Result<(std::path::PathBuf, String), String> {
     let mut manifest = std::fs::read_to_string(&mf).map_err(|_| "the extension has no manifest".to_string())?;
     // with its key in the manifest it keeps the store's id, which some extensions sign
     // in with
-    if let Some(k) = key
-        && !manifest.contains("\"key\"")
+    if !manifest.contains("\"key\"")
         && let Some(at) = manifest.find('{')
     {
-        manifest.insert_str(at + 1, &format!("\n\"key\": \"{}\",", base64(&k)));
+        manifest.insert_str(at + 1, &format!("\n\"key\": \"{}\",", base64(&key)));
         std::fs::write(&mf, &manifest).map_err(|e| e.to_string())?;
     }
     Ok((to, popup_of(&manifest)))
