@@ -7,6 +7,7 @@ pub mod json;
 pub mod net;
 #[cfg(windows)]
 pub mod records;
+pub mod profile;
 pub mod url;
 pub mod html;
 #[cfg(windows)]

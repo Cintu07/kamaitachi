@@ -143,8 +143,7 @@ impl Default for Prefs {
 }
 
 fn file() -> std::path::PathBuf {
-    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-    std::path::Path::new(&base).join("hayate").join("settings.txt")
+    crate::profile::roaming().join("settings.txt")
 }
 
 thread_local! {

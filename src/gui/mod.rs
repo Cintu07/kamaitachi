@@ -22,12 +22,14 @@ mod passwords;
 mod places;
 mod prefs;
 mod settings;
+mod single;
 mod shell;
 mod sitecard;
 mod import;
 mod spaces;
 mod strip;
 mod switcher;
+mod sync;
 mod split;
 mod tabs;
 mod welcome;
@@ -96,6 +98,8 @@ enum Msg {
     Danger { tab: u64, seq: u64, url: String },
     /// an extension came from the store and is unpacked: its folder and popup page
     ExtFetched(Result<(String, String), String>),
+    /// the other computers' bookmarks, how many computers, and whether to say so
+    Synced(Result<(sync::Log, usize), String>, bool),
 }
 
 struct FullView {
@@ -293,6 +297,9 @@ struct App {
     ext_ctl: Option<ICoreWebView2Controller>,
     /// (folder, popup page) of extensions on their way in
     ext_popups: Vec<(String, String)>,
+    /// a sync is running, and how the last one went
+    syncing: bool,
+    sync_note: String,
     /// the list of recent tabs, up while Ctrl is held
     switcher: Option<switcher::Switcher>,
     /// Windows gave us Ctrl+Shift+Space
@@ -381,8 +388,7 @@ struct App {
 }
 
 fn wall_dir() -> std::path::PathBuf {
-    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-    std::path::Path::new(&base).join("hayate")
+    crate::profile::roaming()
 }
 
 const WALL_EXT: [&str; 6] = ["jpg", "jpeg", "png", "webp", "bmp", "gif"];
@@ -392,8 +398,7 @@ fn wall_file() -> Option<std::path::PathBuf> {
 }
 
 fn engines_path() -> std::path::PathBuf {
-    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-    std::path::Path::new(&base).join("hayate").join("engines.txt")
+    crate::profile::roaming().join("engines.txt")
 }
 
 fn load_engines() -> HashMap<String, bool> {
@@ -415,13 +420,26 @@ fn host_of(url: &str) -> String {
 static mut APP: *mut App = std::ptr::null_mut();
 
 /// Opens the window browser on these addresses, one tab each (or the start page).
-pub fn run(urls: Vec<String>) -> Result<(), String> {
+pub fn run(args: Vec<String>) -> Result<(), String> {
+    // --profile NAME first, if it is there; what is left are addresses
+    let (profile, urls) = match args.first().map(String::as_str) {
+        Some("--profile") => (Some(args.get(1).cloned().unwrap_or_default()), args.get(2..).unwrap_or_default().to_vec()),
+        _ => (None, args),
+    };
     let url = urls.first().cloned();
     unsafe {
         // the full engine needs a single-threaded apartment on this thread
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         if testing() {
             test_profile();
+        }
+        if let Some(name) = &profile {
+            crate::profile::choose(name)?;
+        }
+        std::fs::create_dir_all(crate::profile::roaming()).map_err(|e| format!("the profile's folder: {e}"))?;
+        // hidden renders run side by side on one profile and change nothing that matters
+        if std::env::var_os("HAYATE_SHOT").is_none() && single::hand_over(&urls) {
+            return Ok(());
         }
         prefs::load();
         crate::web::block::start();
@@ -463,6 +481,7 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             eprintln!("mem: window {:.1}", private_mb());
         }
         window::frame(hwnd);
+        single::mark(hwnd);
         let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
         let (px, py) = match () {
             _ if std::env::var_os("HAYATE_SHOT").is_some() => (-32000, -32000),
@@ -505,6 +524,8 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             ext_helper: false,
             ext_ctl: None,
             ext_popups: Vec::new(),
+            syncing: false,
+            sync_note: String::new(),
             switcher: None,
             anywhere: false,
             icon_name: None,
@@ -583,6 +604,8 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
         }
         app.update_views();
         SetTimer(Some(hwnd), 6, 60_000, None);
+        SetTimer(Some(hwnd), 9, 300_000, None);
+        app.sync(false);
         // test shots render into a window that is never shown, off every screen
         if app.shot.is_none() {
             let _ = ShowWindow(hwnd, if offscreen { SW_SHOWNOACTIVATE } else { SW_SHOW });
@@ -655,6 +678,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 app.render();
                 LRESULT(0)
             }
+            WM_COPYDATA => {
+                if let Some(url) = single::handed(lp) {
+                    app.come_up(&url);
+                    return LRESULT(1);
+                }
+                LRESULT(0)
+            }
             WM_HOTKEY => {
                 app.from_anywhere();
                 LRESULT(0)
@@ -701,6 +731,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 }
                 if wp.0 == 2 {
                     app.measure_full();
+                    return LRESULT(0);
+                }
+                if wp.0 == 9 {
+                    app.sync(false);
                     return LRESULT(0);
                 }
                 if wp.0 == 8 {
@@ -1810,6 +1844,10 @@ impl App {
         let url = if req.url.host == "hayate" { START.to_string() } else { req.url.full() };
         if let Some(rest) = url.strip_prefix("https://kamaitachi.local/") {
             if !may_open_own(rest, &req.from) {
+                // a tab made for it is not left with nothing in it
+                if self.tabs[i].url.is_empty() {
+                    self.load(i, START.to_string(), false);
+                }
                 return;
             }
             if let Some(q) = rest.strip_prefix("settings") {
@@ -1846,6 +1884,7 @@ impl App {
             }
             if let Some(u) = rest.strip_prefix("unmark?u=") {
                 places::toggle_mark(&crate::url::percent_decode(u), "");
+                self.sync(false);
                 return self.show_place(i, "bookmarks", "", false);
             }
             if let Some(h) = rest.strip_prefix("hidden?h=") {
@@ -1869,6 +1908,7 @@ impl App {
             if let Some(from) = rest.strip_prefix("import?from=") {
                 let from = crate::url::percent_decode(from);
                 let n = places::add_marks(import::bookmarks(&from));
+                self.sync(false);
                 self.say(&match n {
                     0 => format!("nothing new in {from}'s bookmarks"),
                     1 => format!("1 bookmark brought in from {from}"),
@@ -1944,6 +1984,28 @@ impl App {
                 self.ext_job(full::ExtJob::Cookies);
                 self.say("Chromium's cookies and site storage are forgotten");
                 return self.show_site_data(i, false);
+            }
+            if let Some(q) = rest.strip_prefix("profile?") {
+                let (k, v) = q.split_once('=').unwrap_or((q, ""));
+                let v = crate::url::percent_decode(&v.replace('+', " "));
+                match k {
+                    "open" => self.open_profile(&v),
+                    "add" => match crate::profile::add(&v) {
+                        Some(n) => self.open_profile(&n),
+                        None => self.say("that name can't be used: letters, digits, spaces, - and _"),
+                    },
+                    _ => {}
+                }
+                return self.show_settings(i, "", "profiles", false);
+            }
+            if let Some(q) = rest.strip_prefix("sync?") {
+                match q.split_once('=') {
+                    Some(("folder", v)) => self.sync_with(&crate::url::percent_decode(&v.replace('+', " "))),
+                    _ if q.trim_end_matches('=') == "now" => self.sync(true),
+                    _ if q.trim_end_matches('=') == "stop" => self.sync_stop(),
+                    _ => {}
+                }
+                return self.show_settings(i, "", "sync", false);
             }
             if rest == "clearhistory" {
                 places::clear_history();
@@ -2162,6 +2224,7 @@ impl App {
                         }
                     }
                 }
+                Msg::Synced(r, say) => self.synced(r, say),
                 Msg::ExtFetched(r) => match r {
                     Ok((dir, popup)) => {
                         self.ext_popups.push((dir.clone(), popup));
@@ -3059,7 +3122,7 @@ mod tests {
         let actions = [
             "ext?add=cjpalhdlnbpafiamejdnhcphjbkeiagm", "ext?remove=x", "pw?forget&s=a.com&u=b", "pw?copy&s=a.com&u=b", "pw?chromium",
             "forgetsite?s=a.com", "forgetchromium", "forget", "clearhistory", "set?block_ads=off&s=privacy", "unhide?h=a.com&n=0",
-            "unmark?u=x", "openfile?f=x", "showfile?f=x", "import?from=Edge", "proceed?u=https://a.com/", "begin",
+            "profile?add=x", "profile?open=x", "sync?folder=C:/x", "sync?now", "sync?stop", "unmark?u=x", "openfile?f=x", "showfile?f=x", "import?from=Edge", "proceed?u=https://a.com/", "begin",
         ];
         for a in actions {
             assert!(may_open_own(a, OWN), "{a} from our own page");

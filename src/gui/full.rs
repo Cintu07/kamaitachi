@@ -72,8 +72,7 @@ pub fn take() -> Vec<Ev> {
 const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/WebView2Loader.dll"));
 
 fn data_dir() -> std::path::PathBuf {
-    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
-    std::path::Path::new(&base).join("hayate")
+    crate::profile::local()
 }
 
 /// Puts the small WebView2 loader where windows finds it, once.

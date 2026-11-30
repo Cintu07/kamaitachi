@@ -13,10 +13,17 @@ use super::*;
 use crate::web::form::{self, Control};
 use windows::Win32::Security::Credentials::{CredDeleteW, CredEnumerateW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_ENUMERATE_FLAGS, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC};
 
-/// What every kept password's name starts with. Test renders keep theirs apart, so
-/// they never touch the ones you kept.
-fn prefix() -> &'static str {
-    if super::testing() { "kamaitachi-test:" } else { "kamaitachi:" }
+/// What every kept password's name starts with. Each profile has its own, and test runs
+/// keep theirs apart, so neither ever sees the others.
+fn prefix() -> String {
+    prefix_of(&crate::profile::key(), super::testing())
+}
+
+/// The profile goes after an @ and ends with a colon. Neither can be in its name, so no
+/// profile's start is the start of another's.
+fn prefix_of(profile: &str, test: bool) -> String {
+    let t = if test { "-test" } else { "" };
+    if profile.is_empty() { format!("kamaitachi{t}:") } else { format!("kamaitachi{t}@{profile}:") }
 }
 
 /// A sign-in that may be kept: where, who, and the password.
@@ -99,7 +106,7 @@ pub(super) fn accounts(host: Option<&str>) -> Vec<(String, String)> {
         for i in 0..n as usize {
             let c = &**list.add(i);
             let t = c.TargetName.to_string().unwrap_or_default();
-            if let Some((site, user)) = t.strip_prefix(prefix()).and_then(|r| r.split_once('|')) {
+            if let Some((site, user)) = t.strip_prefix(prefix().as_str()).and_then(|r| r.split_once('|')) {
                 out.push((site.to_string(), user.to_string()));
             }
         }
@@ -287,5 +294,22 @@ impl App {
         let rows = if rows.is_empty() { "<p class=none>None kept yet. Sign in on a page and the browser offers to keep the password.</p>".to_string() } else { rows };
         let extra = "<p class=none>Pages that open in Chromium keep their passwords in Chromium, which offers to save and fill them itself.</p><a class=btn href=\"https://kamaitachi.local/pw?chromium\">Forget every password Chromium kept</a>";
         places::page("Passwords", "https://kamaitachi.local/passwords", find, "Search passwords", &rows, extra)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_profile_can_see_anothers_passwords() {
+        let all: Vec<String> = ["", "work", "work 2", "test", "main"].iter().flat_map(|p| [prefix_of(p, false), prefix_of(p, true)]).collect();
+        for (i, a) in all.iter().enumerate() {
+            for (j, b) in all.iter().enumerate() {
+                assert!(i == j || !b.starts_with(a.as_str()), "{b} starts with {a}");
+            }
+        }
+        // what was kept before there were profiles is still found
+        assert_eq!(prefix_of("", false), "kamaitachi:");
     }
 }

@@ -101,6 +101,9 @@ fn sections() -> Vec<(&'static str, &'static str, Vec<Row>)> {
     ]
 }
 
+/// Sections the window makes itself, because what is in them changes.
+const MADE: [&str; 3] = ["extensions", "profiles", "sync"];
+
 /// The glyph in the small tile beside a setting, from the Windows icon font.
 fn glyph(key: &str) -> char {
     match key {
@@ -116,6 +119,8 @@ fn glyph(key: &str) -> char {
         "home" => '\u{E706}',
         "recent" => '\u{E823}',
         "anywhere" => '\u{E721}',
+        "profile" | "profiles" => '\u{E77B}',
+        "sync" => '\u{E895}',
         "title_bar" => '\u{E737}',
         "card" => '\u{E7C3}',
         "address" => '\u{E774}',
@@ -246,10 +251,10 @@ pub(super) fn html(find: &str, section: &str, extensions: &str) -> String {
     let p = prefs::get();
     let q = find.trim().to_lowercase();
     let all = sections();
-    let section = if all.iter().any(|x| x.0 == section) || section == "keys" || section == "extensions" { section } else { "look" };
+    let section = if all.iter().any(|x| x.0 == section) || section == "keys" || MADE.contains(&section) { section } else { "look" };
     let matches = |t: &str, d: &str| q.split_whitespace().all(|w| t.to_lowercase().contains(w) || d.to_lowercase().contains(w));
     let mut nav = String::new();
-    for (id, name) in all.iter().map(|x| (x.0, x.1)).chain([("extensions", "Extensions"), ("keys", "Keys")]) {
+    for (id, name) in all.iter().map(|x| (x.0, x.1)).chain([("extensions", "Extensions"), ("profiles", "Profiles"), ("sync", "Sync"), ("keys", "Keys")]) {
         let g = glyph(id);
         if q.is_empty() && id == section {
             nav.push_str(&format!("<b class=nav><i class=ng>{g}</i>{name}</b>"));
@@ -293,7 +298,7 @@ pub(super) fn html(find: &str, section: &str, extensions: &str) -> String {
         }
         body.push_str("</div>");
     }
-    if (q.is_empty() && section == "extensions") || (!q.is_empty() && matches("extensions chrome add-ons plugins", "")) {
+    if (q.is_empty() && MADE.contains(&section)) || (!q.is_empty() && matches("extensions chrome add-ons plugins", "")) {
         body.push_str(extensions);
     }
     let keys: Vec<&(&str, &str)> = KEYS.iter().filter(|(k, d)| if q.is_empty() { section == "keys" } else { matches(k, d) }).collect();
@@ -399,7 +404,11 @@ impl App {
         let keep = if same { t.scroll } else { 0.0 };
         t.full_mode = false;
         t.url = if find.is_empty() { format!("{SETTINGS}?s={section}") } else { format!("{SETTINGS}?q={}", crate::url::encode(find)) };
-        let ext = self.extensions_html();
+        let ext = match section {
+            "profiles" => self.profiles_html(),
+            "sync" => self.sync_html(),
+            _ => self.extensions_html(),
+        };
         self.show_html(i, &html(find, section, &ext), "Settings");
         let t = &mut self.tabs[i];
         t.scroll = keep;

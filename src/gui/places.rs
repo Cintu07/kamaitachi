@@ -113,6 +113,24 @@ pub(super) fn marked(url: &str) -> bool {
     with(|p| p.marks.iter().any(|m| m.0 == url))
 }
 
+fn save_marks() -> bool {
+    let text: String = with(|p| p.marks.iter().map(|(u, t)| format!("{u}\t{t}\n")).collect());
+    crate::profile::write_whole(&file("bookmarks.txt"), &text).is_ok()
+}
+
+/// The bookmarks, or None when their file is missing or cannot be read, which is not
+/// the same as having none.
+pub(super) fn marks() -> Option<Vec<(String, String)>> {
+    std::fs::read_to_string(file("bookmarks.txt")).ok()?;
+    Some(with(|p| p.marks.clone()))
+}
+
+/// Puts the synced bookmarks in place. Returns whether they were saved.
+pub(super) fn set_marks(v: Vec<(String, String)>) -> bool {
+    with(|p| p.marks = v);
+    save_marks()
+}
+
 /// Bookmarks the page, or takes the bookmark away. Returns whether it is kept now.
 pub(super) fn toggle_mark(url: &str, title: &str) -> bool {
     let on = with(|p| match p.marks.iter().position(|m| m.0 == url) {
@@ -125,8 +143,7 @@ pub(super) fn toggle_mark(url: &str, title: &str) -> bool {
             true
         }
     });
-    let text: String = with(|p| p.marks.iter().map(|(u, t)| format!("{u}\t{t}\n")).collect());
-    let _ = std::fs::write(file("bookmarks.txt"), text);
+    save_marks();
     on
 }
 
@@ -143,8 +160,7 @@ pub(super) fn add_marks(v: Vec<(String, String)>) -> usize {
         }
         n
     });
-    let text: String = with(|p| p.marks.iter().map(|(u, t)| format!("{u}\t{t}\n")).collect());
-    let _ = std::fs::write(file("bookmarks.txt"), text);
+    save_marks();
     n
 }
 
@@ -430,6 +446,7 @@ impl App {
         }
         let on = toggle_mark(&url, &title);
         self.say(if on { "bookmarked" } else { "bookmark taken away" });
+        self.sync(false);
     }
 
     /// The browser's own page `name` (history, bookmarks) in tab `i`.

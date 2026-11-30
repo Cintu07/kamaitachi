@@ -7,8 +7,7 @@ use super::dom::{name, t, Dom, NodeId, NONE};
 use std::sync::{Mutex, OnceLock};
 
 fn file() -> std::path::PathBuf {
-    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-    std::path::Path::new(&base).join("hayate").join("hidden.txt")
+    crate::profile::roaming().join("hidden.txt")
 }
 
 /// (host, selector), oldest first.

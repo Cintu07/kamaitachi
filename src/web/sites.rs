@@ -10,8 +10,7 @@
 use std::sync::{Mutex, OnceLock};
 
 fn file() -> std::path::PathBuf {
-    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-    std::path::Path::new(&base).join("hayate").join("sites.txt")
+    crate::profile::roaming().join("sites.txt")
 }
 
 fn all() -> &'static Mutex<Vec<(String, String)>> {

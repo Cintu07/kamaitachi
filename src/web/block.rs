@@ -34,8 +34,7 @@ fn dir() -> std::path::PathBuf {
     if let Some(d) = DIR.get() {
         return d.clone();
     }
-    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-    std::path::Path::new(&base).join("hayate").join("filters")
+    crate::profile::shared().join("filters")
 }
 
 /// The one blocker every tab shares. There is no shared hiding sheet: the generic

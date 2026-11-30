@@ -295,6 +295,7 @@ impl App {
                     Act::Bookmark => {
                         let on = places::toggle_mark(&self.tabs[i].url, &self.tabs[i].title);
                         self.say(if on { "bookmarked" } else { "bookmark taken away" });
+                        self.sync(false);
                     }
                     Act::CopyAddress => {
                         let u = self.tabs[i].url.clone();

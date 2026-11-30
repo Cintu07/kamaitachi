@@ -29,8 +29,7 @@ pub(super) struct Ext {
 }
 
 fn dir() -> std::path::PathBuf {
-    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
-    std::path::Path::new(&base).join("hayate").join("extensions")
+    crate::profile::local().join("extensions")
 }
 
 fn list_file() -> std::path::PathBuf {

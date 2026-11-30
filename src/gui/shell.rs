@@ -587,7 +587,8 @@ impl App {
             self.label("Search or type an address", r.x + FIELD_INSET, r.y + (FIELD_H - FIELD_TEXT * 1.33) / 2.0, FIELD_TEXT, 400, s.faint, r.w - FIELD_INSET - FIELD_PAD, UI_FONT);
             self.hits.push((r, Hit::Addr));
         }
-        let line = format!("{:.1} MB in use", private_mb() + self.full_mb);
+        let profile = crate::profile::name();
+        let line = format!("{profile}{}{:.1} MB in use", if profile.is_empty() { "" } else { "  \u{b7}  " }, private_mb() + self.full_mb);
         let lw = self.ui_text(&line, 12.5, 400, UI_FONT, s.muted).1;
         self.label(&line, mid - lw / 2.0, r.y + r.h + 22.0, 12.5, 400, if home > 0 { s.muted } else { s.faint }, lw + 4.0, UI_FONT);
     }
