@@ -456,14 +456,14 @@ mod tests {
 
     #[test]
     fn a_section_or_what_matches() {
-        let look = html("", "look");
+        let look = html("", "look", "");
         assert!(look.contains("Roomier tabs") && !look.contains("Search with"));
         assert!(look.contains("class=\"theme on\"") && look.contains("<select name=side>"));
-        let found = html("zoom", "look");
+        let found = html("zoom", "look", "");
         assert!(found.contains("Page zoom") && !found.contains("Roomier tabs"));
-        assert!(html("google", "look").contains("Search with"));
-        assert!(html("dark", "tabs").contains("class=themes"));
-        assert!(html("weasel stamps", "look").contains("No setting has"));
-        assert!(html("", "nonsense").contains("Roomier tabs"));
+        assert!(html("google", "look", "").contains("Search with"));
+        assert!(html("dark", "tabs", "").contains("class=themes"));
+        assert!(html("weasel stamps", "look", "").contains("No setting has"));
+        assert!(html("", "nonsense", "").contains("Roomier tabs"));
     }
 }
