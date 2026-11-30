@@ -36,6 +36,8 @@ pub enum Ev {
     Focus { tab: u64 },
     /// a jpeg of what the tab shows, kept for when it is parked
     Picture { tab: u64, jpeg: Vec<u8> },
+    /// a png of the page that was asked for, or None when Chromium could not make one
+    Shot { png: Option<Vec<u8>>, whole: bool },
     /// the blocker stopped a request
     Blocked { tab: u64 },
     /// the page started or stopped making sound
@@ -344,13 +346,14 @@ fn ours(vk: u32, ctrl: bool, shift: bool, alt: bool) -> bool {
     let key = |keys: &[u8]| vk < 256 && keys.contains(&(vk as u8));
     let digit = (0x31..=0x39).contains(&vk);
     match (ctrl, alt) {
-        // side by side, the passwords kept, and from one page of a pair to the other
-        (true, true) => key(b"NL") || matches!(vk, 0x25 | 0x27),
+        // side by side, the passwords kept, a picture of the whole page, and from one
+        // page of a pair to the other
+        (true, true) => key(b"NLX") || matches!(vk, 0x25 | 0x27),
         // back, forward, the address, a space, and closing the window
         (false, true) => digit || key(b"D") || matches!(vk, 0x25 | 0x27 | 0x73),
         // engine, hide, what is hidden, float the video, tabs on top, reopen, bookmarks,
-        // copy and paste an address, and the tab before and after
-        (true, false) if shift => key(b"EHUPSTOCV") || digit || matches!(vk, 0x09 | 0xDB | 0xDD),
+        // copy and paste an address, a picture, and the tab before and after
+        (true, false) if shift => key(b"EHUPSTOCVX") || digit || matches!(vk, 0x09 | 0xDB | 0xDD),
         // address, tabs, mute, history, downloads, settings, zoom
         (true, false) => key(b"LKTWMHJ") || digit || matches!(vk, 0x09 | 0x21 | 0x22 | 0xBC),
         (false, false) => matches!(vk, 0x74 | 0x75),
@@ -393,6 +396,46 @@ pub fn place(ctl: &ICoreWebView2Controller, r: RECT, visible: bool) {
                 let _ = w3.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
             }
         }
+    }
+}
+
+/// A number in the json object called `name`: what `"name":{..."key":12.5` says.
+fn json_number(json: &str, name: &str, key: &str) -> Option<f64> {
+    let object = json.split_once(&format!("\"{name}\":{{"))?.1.split('}').next()?;
+    object.split_once(&format!("\"{key}\":"))?.1.split(',').next()?.trim().parse().ok()
+}
+
+/// Asks for a png of the page, the part that shows or all of it; it arrives as Ev::Shot.
+/// Chromium draws the whole page in one go, so a very long one is cut at 12,000 px.
+pub fn picture(wv: &ICoreWebView2, whole: bool) {
+    let view = wv.clone();
+    let take = move |params: String| {
+        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |r, json| {
+            let data = json.split_once("\"data\":\"").and_then(|x| x.1.split('"').next()).unwrap_or("");
+            let png = r.ok().and_then(|_| crate::web::load::base64(data)).filter(|p| !p.is_empty());
+            push(Ev::Shot { png, whole });
+            Ok(())
+        }));
+        unsafe { view.CallDevToolsProtocolMethod(windows::core::w!("Page.captureScreenshot"), &HSTRING::from(params), &done) }
+    };
+    let asked = if whole {
+        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, json| {
+            let side = |k: &str, most: f64| json_number(&json, "cssContentSize", k).filter(|n| *n >= 1.0).map(|n| n.min(most));
+            let asked = match (side("width", 4_000.0), side("height", 12_000.0)) {
+                (Some(w), Some(h)) => take(format!("{{\"format\":\"png\",\"captureBeyondViewport\":true,\"clip\":{{\"x\":0,\"y\":0,\"width\":{w},\"height\":{h},\"scale\":1}}}}")),
+                _ => take("{\"format\":\"png\"}".into()),
+            };
+            if asked.is_err() {
+                push(Ev::Shot { png: None, whole });
+            }
+            Ok(())
+        }));
+        unsafe { wv.CallDevToolsProtocolMethod(windows::core::w!("Page.getLayoutMetrics"), windows::core::w!("{}"), &done) }
+    } else {
+        take("{\"format\":\"png\"}".into())
+    };
+    if asked.is_err() {
+        push(Ev::Shot { png: None, whole });
     }
 }
 
@@ -797,6 +840,14 @@ mod tests {
         for (k, c, s, a) in [(b'C', yes, no, no), (b'V', yes, no, no), (b'A', yes, no, no), (b'Z', yes, no, no), (b'S', yes, no, no), (b'F', yes, no, no), (b'P', no, no, no), (b'1', no, yes, no), (b'N', no, no, yes)] {
             assert!(!ours(k as u32, c, s, a), "{k:#x} ctrl {c} shift {s} alt {a}");
         }
+    }
+
+    #[test]
+    fn finds_a_number_in_an_object() {
+        let j = r#"{"layoutViewport":{"width":1},"cssContentSize":{"height":5012.5,"width":1200,"x":0,"y":0}}"#;
+        assert_eq!(json_number(j, "cssContentSize", "width"), Some(1200.0));
+        assert_eq!(json_number(j, "cssContentSize", "height"), Some(5012.5));
+        assert_eq!(json_number(j, "nothing", "width"), None);
     }
 
     #[test]

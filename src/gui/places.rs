@@ -331,6 +331,14 @@ fn downloads_dir() -> std::path::PathBuf {
 /// Writes a file into Downloads under a name not taken yet, "report (2).pdf" if
 /// "report.pdf" is, and notes it in downloads.txt. Returns where it went.
 pub(super) fn keep_download(name: &str, body: &[u8], from: &str) -> Result<std::path::PathBuf, String> {
+    let path = free_path(name);
+    std::fs::write(&path, body).map_err(|e| format!("could not save {name}: {e}"))?;
+    note_download(&path, from);
+    Ok(path)
+}
+
+/// Where a file called `name` can go in Downloads without replacing another.
+pub(super) fn free_path(name: &str) -> std::path::PathBuf {
     let dir = downloads_dir();
     let _ = std::fs::create_dir_all(&dir);
     let (stem, ext) = match name.rsplit_once('.') {
@@ -343,13 +351,17 @@ pub(super) fn keep_download(name: &str, body: &[u8], from: &str) -> Result<std::
         n += 1;
         path = dir.join(format!("{stem} ({n}){ext}"));
     }
-    std::fs::write(&path, body).map_err(|e| format!("could not save {name}: {e}"))?;
-    let line = format!("{}\t{}\t{}\t{}\n", crate::sys::now_unix(), body.len(), path.display(), clean(from));
+    path
+}
+
+/// Puts a file that is in Downloads on the downloads page.
+pub(super) fn note_download(path: &std::path::Path, from: &str) {
+    let len = std::fs::metadata(path).map_or(0, |m| m.len());
+    let line = format!("{}\t{}\t{}\t{}\n", crate::sys::now_unix(), len, path.display(), clean(from));
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file("downloads.txt")) {
         let _ = f.write_all(line.as_bytes());
     }
-    Ok(path)
 }
 
 /// Opens a downloaded file with its program, or shows it in its folder. Only files in

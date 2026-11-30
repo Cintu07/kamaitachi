@@ -160,7 +160,7 @@ pub fn fetch_bytes(url: &str, accept: &str, page_host: &str) -> Result<Vec<u8>, 
     Ok(fetch(&u, accept, page_host)?.body)
 }
 
-fn base64(s: &str) -> Option<Vec<u8>> {
+pub fn base64(s: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let mut acc = 0u32;
     let mut bits = 0;

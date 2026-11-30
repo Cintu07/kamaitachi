@@ -62,6 +62,7 @@ impl App {
             "type" => rest.chars().for_each(|c| self.type_char(c)),
             "key" => {
                 let (ctrl, name) = rest.strip_prefix("ctrl+").map_or((false, rest), |n| (true, n));
+                let (alt, name) = name.strip_prefix("alt+").map_or((false, name), |n| (true, n));
                 let (shift, name) = name.strip_prefix("shift+").map_or((false, name), |n| (true, n));
                 let vk = match name {
                     "enter" => VK_RETURN,
@@ -77,7 +78,7 @@ impl App {
                     "space" => VK_SPACE,
                     n => VIRTUAL_KEY(n.bytes().next().unwrap_or(b' ').to_ascii_uppercase() as u16),
                 };
-                self.key(vk, Mods { ctrl, shift, alt: false });
+                self.key(vk, Mods { ctrl, shift, alt });
             }
             _ => eprintln!("drive: no step called {verb}"),
         }
@@ -104,7 +105,7 @@ impl App {
 
 /// The steps in HAYATE_DO. Only a test render has any.
 pub(super) fn steps() -> Vec<String> {
-    if std::env::var_os("HAYATE_SHOT").is_none() {
+    if !super::testing() {
         return Vec::new();
     }
     std::env::var("HAYATE_DO").unwrap_or_default().split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()

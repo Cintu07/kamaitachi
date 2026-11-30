@@ -4,6 +4,7 @@
 //! when nothing moves.
 
 pub mod brush;
+mod capture;
 mod drive;
 mod ext;
 mod fields;
@@ -290,6 +291,8 @@ struct App {
     ext_ctl: Option<ICoreWebView2Controller>,
     /// (folder, popup page) of extensions on their way in
     ext_popups: Vec<(String, String)>,
+    /// the page is being drawn for a picture, without its scrollbar
+    capturing: bool,
     /// where each Chromium view was last put, by tab; None is hidden
     placed: Vec<(u64, Option<[i32; 4]>)>,
     /// this frame's panels, and what is cut out of each Chromium view for them
@@ -494,6 +497,7 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             ext_helper: false,
             ext_ctl: None,
             ext_popups: Vec::new(),
+            capturing: false,
             placed: Vec::new(),
             panels: Vec::new(),
             cut: Vec::new(),
@@ -634,6 +638,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         }
         let app = &mut *APP;
         match msg {
+            // an off-screen test window runs its next step when the test says so
+            m if m == WM_APP + 7 && testing() => {
+                app.drive();
+                app.render();
+                LRESULT(0)
+            }
             WM_NCHITTEST => {
                 let r = DefWindowProcW(hwnd, msg, wp, lp);
                 // Windows' own borders on the sides and bottom stay its own
@@ -1681,6 +1691,7 @@ impl App {
                 full::Ev::Key { vk, alt } => {
                     self.key(VIRTUAL_KEY(vk as u16), Mods { ctrl: key_down(VK_CONTROL), shift: key_down(VK_SHIFT), alt });
                 }
+                full::Ev::Shot { png, whole } => self.chromium_picture(png, whole),
                 full::Ev::Focus { tab } => {
                     // a click on a Chromium page reaches it and not us: whatever was open
                     // over it closes, and in a pair the outline moves to it
@@ -2288,7 +2299,8 @@ impl App {
 
     fn copy(&self, s: &str) {
         unsafe {
-            if OpenClipboard(Some(self.hwnd)).is_err() {
+            // a test run leaves your clipboard alone
+            if testing() || OpenClipboard(Some(self.hwnd)).is_err() {
                 return;
             }
             let _ = EmptyClipboard();
@@ -2310,7 +2322,7 @@ impl App {
     fn copy_secret(&self, s: &str) {
         self.copy(s);
         unsafe {
-            if OpenClipboard(Some(self.hwnd)).is_err() {
+            if testing() || OpenClipboard(Some(self.hwnd)).is_err() {
                 return;
             }
             for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
@@ -2376,6 +2388,10 @@ impl App {
                     self.show_passwords(c, "", true);
                     return true;
                 }
+                VK_X => {
+                    self.capture(true);
+                    return true;
+                }
                 VK_LEFT | VK_RIGHT if self.switch_pane() => return true,
                 _ => {}
             }
@@ -2388,6 +2404,10 @@ impl App {
                 VK_D => self.focus_addr(),
                 _ => return false,
             }
+            return true;
+        }
+        if ctrl && shift && vk == VK_X {
+            self.capture(false);
             return true;
         }
         if ctrl && self.clipboard_key(vk) {
@@ -2915,7 +2935,7 @@ impl App {
             gpu.ring(ox + (r.x - 4.0) * k, (r.y - 3.0) * k + oy, (r.w + 8.0) * k, (r.h + 6.0) * k, 2.0 * k, sk().accent, 3.0 * k, view);
         }
         // a thin scrollbar that only shows when the page is taller than the window
-        if dl.height > vh + 1.0 {
+        if dl.height > vh + 1.0 && !self.capturing {
             let track = h - top;
             let th = (track * vh / dl.height).max(32.0 * self.scale);
             let ty = top + (track - th) * (scroll / (dl.height - vh)).clamp(0.0, 1.0);

@@ -149,6 +149,8 @@ const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+[ and ]", "the tab before, the tab after"),
     ("Ctrl+Alt+N", "a new tab side by side with this page"),
     ("Ctrl+Alt+L", "the passwords kept"),
+    ("Ctrl+Shift+X", "a picture of what you see, kept in Downloads and copied"),
+    ("Ctrl+Alt+X", "a picture of the whole page, kept in Downloads"),
     ("Alt+1 to 9", "go to another space"),
     ("Ctrl+Alt+Left and Right", "from one page of a pair to the other"),
     ("Ctrl+S", "put the column of tabs away, or bring it back"),
