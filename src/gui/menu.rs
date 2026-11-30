@@ -57,9 +57,36 @@ pub(super) struct Menu {
     /// window css px
     r: Rect,
     hover: Option<usize>,
+    /// the first line shown, when there are more than fit in the window
+    top: usize,
 }
 
 const ROW: f32 = 30.0;
+
+/// Where a menu of `n` lines `w` wide goes in a window `win` large when it is asked for
+/// at `at`: below and right of the mouse if it fits, otherwise moved until it does, and
+/// with as many whole lines as the window has room for.
+fn menu_box(at: (f32, f32), n: usize, w: f32, win: (f32, f32)) -> Rect {
+    let w = w.min(win.0 - 8.0).max(1.0);
+    let fit = (((win.1 - 8.0 - 10.0) / ROW).floor().max(1.0) as usize).min(n.max(1));
+    let h = fit as f32 * ROW + 10.0;
+    let x = at.0.min(win.0 - 4.0 - w).max(4.0);
+    let y = if at.1 + h <= win.1 - 4.0 { at.1 } else { (at.1 - h).max(4.0).min((win.1 - 4.0 - h).max(4.0)) };
+    Rect::new(x, y, w, h)
+}
+
+impl Menu {
+    /// How many lines are showing.
+    fn rows(&self) -> usize {
+        ((self.r.h - 10.0) / ROW).round().max(1.0) as usize
+    }
+
+    /// The line at a point in the window, if one is there.
+    fn line_at(&self, x: f32, y: f32) -> Option<usize> {
+        let k = ((y - self.r.y - 5.0) / ROW).floor();
+        (self.r.contains(x, y) && k >= 0.0 && (k as usize) < self.rows()).then(|| k as usize + self.top).filter(|k| *k < self.items.len())
+    }
+}
 
 impl App {
     fn index_of(&self, id: u64) -> Option<usize> {
@@ -157,10 +184,10 @@ impl App {
             Target::Link(_) => vec![("Open in new tab".to_string(), Act::NewTab), ("Peek".to_string(), Act::Peek), ("Copy link address".to_string(), Act::CopyLink)],
         };
         let (w, h) = (self.w as f32 / self.scale, self.h as f32 / self.scale);
-        let mh = items.len() as f32 * ROW + 10.0;
-        let (mx, my) = (x / self.scale, y / self.scale);
-        let r = Rect::new(mx.min(w - 214.0).max(4.0), if my + mh < h { my } else { (my - mh).max(4.0) }, 210.0, mh);
-        self.tab_menu = Some(Menu { target, items, r, hover: None });
+        // as wide as its longest line
+        let longest = items.iter().map(|(l, _)| self.ui_text(l, 13.0, 400, UI_FONT, [0; 4]).1).fold(0.0, f32::max);
+        let r = menu_box((x / self.scale, y / self.scale), items.len(), (longest + 34.0).max(180.0), (w, h));
+        self.tab_menu = Some(Menu { target, items, r, hover: None, top: 0 });
         self.motion.menu = Some(Instant::now());
         self.render();
         true
@@ -170,12 +197,27 @@ impl App {
     pub(super) fn menu_click(&mut self, x: f32, y: f32) -> bool {
         let Some(m) = self.tab_menu.take() else { return false };
         let (x, y) = (x / self.scale, y / self.scale);
-        if m.r.contains(x, y) {
-            let k = ((y - m.r.y - 5.0) / ROW).floor().max(0.0) as usize;
-            if let Some(&(_, act)) = m.items.get(k) {
-                self.act(&m.target, act);
-            }
+        if let Some(&(_, act)) = m.line_at(x, y).and_then(|k| m.items.get(k)) {
+            self.act(&m.target, act);
         }
+        self.render();
+        true
+    }
+
+    /// The wheel while a menu is open: it scrolls the menu when some of it does not fit,
+    /// and otherwise puts it away and lets the wheel go on to what is under it. Returns
+    /// whether the menu used it.
+    pub(super) fn menu_wheel(&mut self, x: f32, y: f32, up: bool) -> bool {
+        let Some(m) = self.tab_menu.as_mut() else { return false };
+        let (x, y) = (x / self.scale, y / self.scale);
+        let most = m.items.len().saturating_sub(m.rows());
+        if !m.r.contains(x, y) || most == 0 {
+            self.tab_menu = None;
+            self.render();
+            return false;
+        }
+        m.top = if up { m.top.saturating_sub(2) } else { (m.top + 2).min(most) };
+        m.hover = m.line_at(x, y);
         self.render();
         true
     }
@@ -183,7 +225,7 @@ impl App {
     pub(super) fn menu_hover(&mut self, x: f32, y: f32) -> bool {
         let Some(m) = self.tab_menu.as_mut() else { return false };
         let (x, y) = (x / self.scale, y / self.scale);
-        let k = m.r.contains(x, y).then(|| ((y - m.r.y - 5.0) / ROW).floor().max(0.0) as usize).filter(|k| *k < m.items.len());
+        let k = m.line_at(x, y);
         if k != m.hover {
             m.hover = k;
             self.render();
@@ -295,12 +337,19 @@ impl App {
         let real = m.r;
         m.r.y -= (1.0 - t) * 6.0;
         self.panel(m.r, 11.0, &design::LIST_SHADOW, t);
-        for (n, (label, _)) in m.items.iter().enumerate() {
-            let y = m.r.y + 5.0 + n as f32 * ROW;
+        let (rows, top) = (m.rows(), m.top);
+        for (n, (label, _)) in m.items.iter().enumerate().skip(top).take(rows) {
+            let y = m.r.y + 5.0 + (n - top) as f32 * ROW;
             if m.hover == Some(n) {
                 self.rect(Rect::new(m.r.x + 5.0, y, m.r.w - 10.0, ROW), design::panel_wash(), 7.0);
             }
             self.label(label, m.r.x + 14.0, y + (ROW - 13.0 * 1.33) / 2.0, 13.0, 400, motion::fade(s.text, t), m.r.w - 28.0, UI_FONT);
+        }
+        // how much of it is showing, when it does not all fit
+        if rows < m.items.len() {
+            let (track, all) = (m.r.h - 12.0, m.items.len() as f32);
+            let bar = Rect::new(m.r.x + m.r.w - 7.0, m.r.y + 6.0 + track * top as f32 / all, 3.0, track * rows as f32 / all);
+            self.rect(bar, motion::fade(s.faint, t), 1.5);
         }
         m.r = real;
         self.tab_menu = Some(m);
@@ -431,6 +480,31 @@ impl App {
         let lw = self.label(&label, bar.x + 14.0, bar.y + 8.0, 13.5, 500, s.text, room, UI_FONT);
         if lw + 20.0 < room {
             self.label(&host, bar.x + 24.0 + lw, bar.y + 9.0, 12.5, 400, s.muted, room - lw - 10.0, UI_FONT);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menu_stays_in_the_window_and_scrolls_when_it_has_to() {
+        for win in [(1200.0, 730.0), (500.0, 300.0), (300.0, 90.0)] {
+            for at in [(10.0, 10.0), (win.0 - 5.0, win.1 - 5.0), (win.0 / 2.0, win.1 / 2.0)] {
+                for n in [2, 9, 24] {
+                    let r = menu_box(at, n, 260.0, win);
+                    assert!(r.x >= 4.0 && r.x + r.w <= win.0 - 3.9, "{win:?} {at:?} {n}: {r:?}");
+                    assert!(r.y >= 4.0 && r.y + r.h <= win.1 - 3.9, "{win:?} {at:?} {n}: {r:?}");
+                    let m = Menu { target: Target::Space(0), items: vec![(String::new(), Act::Pin); n], r, hover: None, top: 0 };
+                    assert!(m.rows() <= n);
+                    // every line can be reached, once scrolled to the end
+                    let end = Menu { top: n - m.rows(), ..m };
+                    let last = end.line_at(r.x + 5.0, r.y + 5.0 + (end.rows() as f32 - 0.5) * ROW);
+                    assert_eq!(last, Some(n - 1));
+                    assert_eq!(end.line_at(r.x + 5.0, r.y - 1.0), None);
+                }
+            }
         }
     }
 }

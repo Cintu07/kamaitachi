@@ -170,6 +170,16 @@ impl App {
         c
     }
 
+    /// The wheel over the dots brings up the ones that do not fit.
+    pub(super) fn spaces_wheel(&mut self, x: f32, y: f32, up: bool) -> bool {
+        if !self.column_out() || !self.space_strip.contains(x / self.scale, y / self.scale) {
+            return false;
+        }
+        self.space_top = if up { self.space_top.saturating_sub(1) } else { (self.space_top + 1).min(self.spaces.len().saturating_sub(1)) };
+        self.render();
+        true
+    }
+
     /// The dots at the foot of the column, one a space and one to make another, with the
     /// name of the space you are in beside them. `y` is the strip's top.
     pub(super) fn draw_spaces(&mut self, x0: f32, w: f32, y: f32) {
@@ -177,7 +187,17 @@ impl App {
         let cur = self.space();
         let mut x = x0 + PAD;
         let cy = y + STRIP_H / 2.0;
-        for n in 0..self.spaces.len() {
+        // as many dots as fit beside the +; the wheel over them brings up the others,
+        // and the space you are in is always one of those shown when you change space
+        let fits = (((w - 2.0 * PAD - DOOR) / (DOOR - 2.0)).floor().max(1.0)) as usize;
+        let shown = fits.min(self.spaces.len());
+        self.space_top = self.space_top.min(self.spaces.len() - shown);
+        if self.space_seen != cur {
+            self.space_seen = cur;
+            self.space_top = self.space_top.min(cur).max((cur + 1).saturating_sub(shown));
+        }
+        self.space_strip = Rect::new(x0, y, w, STRIP_H);
+        for n in self.space_top..self.space_top + shown {
             let r = Rect::new(x, y + (STRIP_H - DOOR) / 2.0, DOOR - 4.0, DOOR);
             if self.hover == Hit::Space(n) && n != cur {
                 self.rect(r, design::hover(), 7.0);
@@ -198,6 +218,8 @@ impl App {
         if self.spaces.len() > 1 {
             let name = self.spaces[cur].name.clone();
             let nx = plus.x + plus.w + 8.0;
+            // a name with no room for it is left out instead of cut to a letter or two
+            let name = if x0 + w - PAD - nx < 30.0 { String::new() } else { name };
             self.label(&name, nx, cy - 12.0 * 1.33 / 2.0, 12.0, 500, s.muted, x0 + w - PAD - nx, UI_FONT);
         }
     }

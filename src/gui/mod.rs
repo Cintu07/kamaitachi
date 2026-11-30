@@ -297,6 +297,11 @@ struct App {
     chromium_sites: Option<Vec<(String, usize)>>,
     /// the space being named in the address field
     renaming_space: Option<usize>,
+    /// the first space dot shown, and where the dots are, when they do not all fit
+    space_top: usize,
+    space_strip: Rect,
+    /// the space that was last made sure to be among the dots shown
+    space_seen: usize,
     groups: Vec<groups::Group>,
     /// the group being named in the address field
     renaming_group: Option<u32>,
@@ -479,6 +484,9 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             accounts: None,
             chromium_sites: None,
             renaming_space: None,
+            space_top: 0,
+            space_strip: Rect::new(0.0, 0.0, 0.0, 0.0),
+            space_seen: usize::MAX,
             groups: Vec::new(),
             renaming_group: None,
             caption_space: 0,
@@ -765,7 +773,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_MOUSEWHEEL => {
                 let d = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
                 let (mx, my) = app.mouse;
-                if app.pick_wheel(d > 0.0) || app.wheel_other(mx, my, d) {
+                if app.menu_wheel(mx, my, d > 0.0) || app.spaces_wheel(mx, my, d > 0.0) {
+                } else if app.pick_wheel(d > 0.0) || app.wheel_other(mx, my, d) {
                 } else if app.column_box().contains(mx / app.scale, my / app.scale) {
                     app.col_scroll = if d > 0.0 { app.col_scroll.saturating_sub(2) } else { app.col_scroll + 2 };
                     app.render();
