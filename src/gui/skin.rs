@@ -47,8 +47,9 @@ const START: Skin = Skin {
 };
 
 /// A look built from one of the colour ladders and an accent.
-fn build(light: bool, accent: usize) -> Skin {
-    let l = if light { colour::marble() } else { colour::night() };
+fn build(look: usize, accent: usize) -> Skin {
+    let light = !colour::LOOKS[look].dark;
+    let l = colour::ladder(look);
     let a = colour::accent(accent, light);
     Skin { light, frame: l.frame, field: l.field, wash: l.wash, hover: l.hover, text: l.text, muted: l.muted, faint: l.faint, hairline: l.hairline, accent: a, ink: a, gold: l.gold }
 }
@@ -87,19 +88,31 @@ fn windows_light() -> bool {
 
 /// (frame, card, lines) of a look, for the small pictures on the settings page.
 pub fn preview(light: bool) -> (Rgba, Rgba, Rgba) {
-    let s = build(light, 0);
+    preview_look(if light { 0 } else { 6 })
+}
+
+/// The same for any look.
+pub fn preview_look(i: usize) -> (Rgba, Rgba, Rgba) {
+    let s = build(i, 0);
     (s.frame, s.field, s.faint)
 }
 
 /// Works out the colours from the settings. Call at start and after a setting changes.
 pub fn refresh() {
     let p = prefs::get();
-    let light = match p.theme {
-        Theme::Light => true,
-        Theme::Dark => false,
-        Theme::System => windows_light(),
+    let look = match p.theme {
+        Theme::Light => 0,
+        Theme::Dark => 6,
+        Theme::System => {
+            if windows_light() {
+                0
+            } else {
+                6
+            }
+        }
+        Theme::Look(i) => i,
     };
-    let mut s = build(light, p.accent);
+    let mut s = build(look, p.accent);
     if p.contrast {
         s.muted = s.text;
     }

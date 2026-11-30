@@ -240,7 +240,7 @@ form + .card {{ margin-top: 18px; }}
 </style></head><body><main><h1>{title}</h1>{form}{rows}{extra}</main></body></html>"#,
         rows = carded(rows),
         form = if action.is_empty() { String::new() } else { format!("<form action=\"{action}\"><input name=q value=\"{}\" placeholder=\"{hint}\"></form>", esc(find)) },
-        page = hex(if s.light { [0xfb, 0xfa, 0xf7, 255] } else { s.field }),
+        page = hex(super::design::page_ground()),
         field = hex(s.field),
         text = hex(s.text),
         muted = hex(s.muted),

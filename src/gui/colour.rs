@@ -67,37 +67,84 @@ pub struct Ladder {
     pub gold: Rgba,
 }
 
-/// Warm stone: hue 80, barely any chroma.
-pub fn marble() -> Ladder {
-    let n = |l: f32, c: f32| oklch(l, c, 80.0);
+/// One whole look: the hue its neutrals lean to, how far they lean, and the hue of
+/// its text. Every look is the same ladder of lightness steps, so text clears the
+/// same contrast in all of them; only the tint changes.
+pub struct Look {
+    /// the word the settings file uses
+    pub key: &'static str,
+    pub name: &'static str,
+    pub dark: bool,
+    pub hue: f32,
+    /// how strongly the neutrals lean to the hue; marble and night are 1
+    pub tint: f32,
+    pub text_hue: f32,
+    /// dark looks only: how much darker than night the frame is, in OKLCH lightness
+    pub depth: f32,
+}
+
+const fn look(key: &'static str, name: &'static str, dark: bool, hue: f32, tint: f32, text_hue: f32, depth: f32) -> Look {
+    Look { key, name, dark, hue, tint, text_hue, depth }
+}
+
+/// Every look, light ones first. Marble and night come first of each kind: "light"
+/// and "dark" in the settings file mean them.
+pub const LOOKS: [Look; 12] = [
+    // warm stone, barely any chroma; the text leans to the sea so it reads as ink
+    look("light", "Marble", false, 80.0, 1.0, 255.0, 0.0),
+    look("paper", "Paper", false, 88.0, 2.4, 60.0, 0.0),
+    look("sand", "Sand", false, 68.0, 3.2, 45.0, 0.0),
+    look("sage", "Sage", false, 148.0, 2.2, 160.0, 0.0),
+    look("mist", "Mist", false, 235.0, 2.0, 250.0, 0.0),
+    look("rose", "Rose", false, 18.0, 1.9, 350.0, 0.0),
+    // cool slate, a little chroma so the dark does not look dead
+    look("dark", "Night", true, 255.0, 1.0, 255.0, 0.0),
+    look("ink", "Ink", true, 270.0, 0.35, 270.0, 0.045),
+    look("ocean", "Ocean", true, 228.0, 1.6, 228.0, 0.01),
+    look("forest", "Forest", true, 158.0, 1.2, 150.0, 0.015),
+    look("plum", "Plum", true, 318.0, 1.3, 318.0, 0.01),
+    look("ember", "Ember", true, 42.0, 1.1, 60.0, 0.015),
+];
+
+/// The neutral ladder of look `i`.
+pub fn ladder(i: usize) -> Ladder {
+    let lk = &LOOKS[i.min(LOOKS.len() - 1)];
+    let (h, k) = (lk.hue, lk.tint);
+    let n = |l: f32, c: f32| oklch(l, c * k, h);
+    if !lk.dark {
+        return Ladder {
+            frame: n(0.958, 0.006),
+            field: n(0.995, 0.002),
+            hover: n(0.928, 0.007),
+            wash: n(0.900, 0.009),
+            hairline: n(0.885, 0.008),
+            faint: n(0.690, 0.010),
+            muted: n(0.480, 0.012),
+            text: oklch(0.250, 0.022, lk.text_hue),
+            gold: oklch(0.660, 0.105, 78.0),
+        };
+    }
+    let d = lk.depth;
     Ladder {
-        frame: n(0.958, 0.006),
-        field: n(0.995, 0.002),
-        hover: n(0.928, 0.007),
-        wash: n(0.900, 0.009),
-        hairline: n(0.885, 0.008),
-        faint: n(0.690, 0.010),
-        muted: n(0.480, 0.012),
-        // the text leans to the sea, so it reads as ink rather than mud
-        text: oklch(0.250, 0.022, 255.0),
-        gold: oklch(0.660, 0.105, 78.0),
+        frame: n(0.190 - d, 0.014),
+        field: n(0.232 - d, 0.015),
+        hover: n(0.262 - d, 0.016),
+        wash: n(0.300 - d, 0.018),
+        hairline: n(0.315 - d, 0.015),
+        faint: n(0.520, 0.014),
+        muted: n(0.720, 0.012),
+        text: oklch(0.945, 0.006 * k.max(1.0), lk.text_hue),
+        gold: oklch(0.780, 0.100, 82.0),
     }
 }
 
-/// Cool slate: hue 255, a little more chroma so the dark does not look dead.
+/// The index of a look by its word in the settings file.
+pub fn look_index(key: &str) -> Option<usize> {
+    LOOKS.iter().position(|l| l.key == key)
+}
+
 pub fn night() -> Ladder {
-    let n = |l: f32, c: f32| oklch(l, c, 255.0);
-    Ladder {
-        frame: n(0.190, 0.014),
-        field: n(0.232, 0.015),
-        hover: n(0.262, 0.016),
-        wash: n(0.300, 0.018),
-        hairline: n(0.315, 0.015),
-        faint: n(0.520, 0.014),
-        muted: n(0.720, 0.012),
-        text: n(0.945, 0.006),
-        gold: oklch(0.780, 0.100, 82.0),
-    }
+    ladder(6)
 }
 
 /// (name, hue, chroma): all share one lightness per look, so they weigh the same.
@@ -127,7 +174,8 @@ mod tests {
 
     #[test]
     fn text_reads_on_every_surface() {
-        for (name, l) in [("marble", marble()), ("night", night())] {
+        for (i, lk) in LOOKS.iter().enumerate() {
+            let (name, l) = (lk.name, ladder(i));
             for (surface, bg) in [("frame", l.frame), ("field", l.field), ("hover", l.hover), ("wash", l.wash)] {
                 assert!(contrast(l.text, bg) >= 10.0, "{name} text on {surface}: {}", contrast(l.text, bg));
                 assert!(contrast(l.muted, bg) >= 4.5, "{name} muted on {surface}: {}", contrast(l.muted, bg));
@@ -140,14 +188,15 @@ mod tests {
 
     #[test]
     fn accents_weigh_the_same_and_carry_text() {
-        for light in [true, false] {
-            let (field, on) = (if light { marble().field } else { night().field }, on_accent(light));
+        for (i, lk) in LOOKS.iter().enumerate() {
+            let light = !lk.dark;
+            let (field, on) = (ladder(i).field, on_accent(light));
             let lums: Vec<f32> = (0..ACCENT_HUES.len()).map(|i| luminance(accent(i, light))).collect();
             let (lo, hi) = (lums.iter().cloned().fold(1.0, f32::min), lums.iter().cloned().fold(0.0, f32::max));
             assert!(hi / lo < 1.6, "accents differ in weight: {lums:?}");
             for i in 0..ACCENT_HUES.len() {
                 let a = accent(i, light);
-                assert!(contrast(a, field) >= 3.0, "accent {i} on the card ({light}): {}", contrast(a, field));
+                assert!(contrast(a, field) >= 3.0, "accent {i} on the card of {}: {}", lk.name, contrast(a, field));
                 assert!(contrast(on, a) >= 4.5, "text on accent {i} ({light}): {}", contrast(on, a));
             }
         }

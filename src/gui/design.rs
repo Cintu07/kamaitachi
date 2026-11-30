@@ -164,6 +164,13 @@ pub(super) fn panel_wash() -> Rgba {
     shade(if sk().light { 0.063 } else { 0.09 })
 }
 
+/// The ground of the browser's own pages: by day a little of the frame's tint over the
+/// card's white, so each look's pages lean the way its frame does; at night the card.
+pub(super) fn page_ground() -> Rgba {
+    let s = sk();
+    if s.light { mix(s.field, [s.frame[0], s.frame[1], s.frame[2], 255], 0.4) } else { s.field }
+}
+
 /// A colour part of the way to another, for ink that warms up under the pointer.
 pub(super) fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0);

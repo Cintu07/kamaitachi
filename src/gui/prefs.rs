@@ -10,6 +10,8 @@ pub enum Theme {
     Dark,
     /// whatever Windows is set to
     System,
+    /// one of colour::LOOKS beyond marble and night
+    Look(usize),
 }
 
 /// Where the tabs go.
@@ -192,6 +194,7 @@ impl Prefs {
                 Theme::Light => "light",
                 Theme::Dark => "dark",
                 Theme::System => "system",
+                Theme::Look(i) => super::colour::LOOKS[i].key,
             }
             .into(),
             "accent" => self.accent.to_string(),
@@ -249,7 +252,10 @@ impl Prefs {
                     "light" => Theme::Light,
                     "dark" => Theme::Dark,
                     "system" => Theme::System,
-                    _ => return false,
+                    k => match super::colour::look_index(k) {
+                        Some(i) => Theme::Look(i),
+                        None => return false,
+                    },
                 }
             }
             "accent" => match num.filter(|n| (*n as usize) < super::colour::ACCENT_HUES.len()) {

@@ -259,12 +259,20 @@ pub(super) fn html(find: &str, section: &str, extensions: &str) -> String {
         for r in rows {
             if let Kind::Themes = r.kind {
                 let now = p.value("theme");
-                let (m, n) = (skin::preview(true), skin::preview(false));
-                body.push_str("<div class=themes>");
-                body.push_str(&theme_card("light", "Marble", m, now == "light", id));
-                body.push_str(&theme_card("dark", "Night", n, now == "dark", id));
-                body.push_str(&theme_card("system", "Like Windows", if s.light { m } else { n }, now == "system", id));
-                body.push_str("</div>");
+                // every look, four to a line, then Like Windows
+                let mut cards: Vec<String> = super::colour::LOOKS.iter().enumerate().map(|(i, lk)| theme_card(lk.key, lk.name, skin::preview_look(i), now == lk.key, id)).collect();
+                cards.push(theme_card("system", "Like Windows", skin::preview(s.light), now == "system", id));
+                for line in cards.chunks(4) {
+                    body.push_str("<div class=themes>");
+                    for c in line {
+                        body.push_str(c);
+                    }
+                    // an unfilled line keeps its cards the same width as the others
+                    for _ in line.len()..4 {
+                        body.push_str("<div class=theme></div>");
+                    }
+                    body.push_str("</div>");
+                }
                 continue;
             }
             body.push_str(&line(r.key, r.title, r.detail, &control(r, &p, &s, id)));
@@ -320,7 +328,7 @@ h2 {{ font-size: 13px; font-weight: 600; color: {text}; margin: 6px 0 10px 2px; 
 .gap {{ height: 26px; }}
 .card {{ background: {field}; border: 1px solid {line}; border-radius: 11px; }}
 .row {{ display: flex; align-items: center; padding: 10px 14px; border-top: 1px solid {line}; }}
-.card .row:first-child, .themes + .row {{ border-top: 0; }}
+.card .row:first-child {{ border-top: 0; }}
 .g {{ flex: 0 0 26px; height: 26px; line-height: 26px; margin-right: 12px; text-align: center; border-radius: 7px; background: {wash}; color: {glyph}; font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-style: normal; font-size: 12px; }}
 .t {{ flex: 1 1 auto; padding-right: 18px; }}
 .t b {{ display: block; font-weight: 400; font-size: 13px; }}
@@ -333,7 +341,8 @@ select {{ font-size: 12.5px; padding: 4px 9px; border: 1px solid {line}; border-
 .sw.on i {{ margin-left: 16px; background: {on_accent}; }}
 .dot {{ display: inline-block; width: 16px; height: 16px; padding: 2px; margin-left: 5px; border: 2px solid {field}; border-radius: 12px; }}
 .dot i {{ display: block; width: 16px; height: 16px; border-radius: 8px; }}
-.themes {{ display: flex; align-items: flex-start; padding: 12px 14px 14px; border-bottom: 1px solid {line}; }}
+.themes {{ display: flex; align-items: flex-start; padding: 12px 14px 4px; }}
+.themes + .row {{ margin-top: 10px; }}
 .theme {{ flex: 1 1 0; margin-right: 10px; color: {text}; text-decoration: none; text-align: center; font-size: 12px; }}
 .theme:last-child {{ margin-right: 0; }}
 .mini {{ display: flex; height: 64px; border-radius: 9px; border: 2px solid {line}; margin-bottom: 6px; }}
@@ -349,12 +358,12 @@ select {{ font-size: 12.5px; padding: 4px 9px; border: 1px solid {line}; border-
 .none {{ color: {muted}; }}
 </style></head><body><div class=wrap><aside><h1>Settings</h1><form action="https://kamaitachi.local/settings"><input name=q value="{find}" placeholder="Find a setting"></form>{nav}</aside><main>{body}</main></div></body></html>"#,
         field = hex(s.field),
-        page = hex(if s.light { [0xfb, 0xfa, 0xf7, 255] } else { s.field }),
+        page = hex(super::design::page_ground()),
         text = hex(s.text),
         muted = hex(s.muted),
         line = hex(s.hairline),
         wash = hex(super::design::mix(s.field, s.wash, 0.8)),
-        rail = hex(super::design::mix(if s.light { [0xfb, 0xfa, 0xf7, 255] } else { s.field }, s.wash, 0.45)),
+        rail = hex(super::design::mix(super::design::page_ground(), s.wash, 0.45)),
         glyph = hex(super::design::mix(s.field, s.text, 0.78)),
         off = hex(super::design::mix(s.field, s.faint, 0.75)),
         accent = hex(s.accent),
