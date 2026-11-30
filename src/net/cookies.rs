@@ -95,6 +95,27 @@ pub fn sites() -> usize {
 }
 
 /// Signs out of everything.
+/// Each site with cookies kept, and how many.
+pub fn by_site() -> Vec<(String, usize)> {
+    let j = lock();
+    let mut v: Vec<(String, usize)> = Vec::new();
+    for c in &j.all {
+        let s = site(&c.host);
+        match v.iter_mut().find(|x| x.0 == s) {
+            Some(x) => x.1 += 1,
+            None => v.push((s.to_string(), 1)),
+        }
+    }
+    v
+}
+
+/// Forgets the cookies of one site and its subdomains.
+pub fn forget_site(s: &str) {
+    let mut j = lock();
+    j.all.retain(|c| site(&c.host) != s);
+    j.changed = true;
+}
+
 pub fn forget() {
     let mut j = lock();
     j.all.clear();

@@ -40,6 +40,61 @@ impl App {
         self.session_changed();
     }
 
+    // ---- what sites keep ----
+
+    /// kamaitachi.local/sitedata: every site with cookies in either engine, and a way
+    /// to forget each one.
+    pub(super) fn show_site_data(&mut self, i: usize, push: bool) {
+        let mut sites: Vec<(String, usize, usize)> = cookies::by_site().into_iter().map(|(s, n)| (s, n, 0)).collect();
+        for (s, n) in self.chromium_sites.clone().unwrap_or_default() {
+            match sites.iter_mut().find(|x| x.0 == s) {
+                Some(x) => x.2 = n,
+                None => sites.push((s, 0, n)),
+            }
+        }
+        // a site with only storage in Chromium counts as keeping something there
+        for s in full::storage_sites() {
+            match sites.iter_mut().find(|x| x.0 == s) {
+                Some(x) => x.2 = x.2.max(1),
+                None => sites.push((s, 0, usize::MAX)),
+            }
+        }
+        sites.sort_by(|a, b| a.0.cmp(&b.0));
+        let rows: String = sites
+            .iter()
+            .map(|(s, lite, full)| {
+                let mut kept = Vec::new();
+                if *lite > 0 {
+                    kept.push(format!("{lite} cookie{} in lite", if *lite == 1 { "" } else { "s" }));
+                }
+                if *full == usize::MAX {
+                    kept.push("storage in Chromium".to_string());
+                } else if *full > 0 {
+                    kept.push(format!("{full} cookie{} and storage in Chromium", if *full == 1 { "" } else { "s" }));
+                }
+                format!(
+                    "<div class=row><i class=g>{}</i><div class=go><b>{}</b><span>{}</span></div><a class=x href=\"https://kamaitachi.local/forgetsite?s={}\">Forget</a></div>",
+                    places::esc(&s.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()),
+                    places::esc(s),
+                    places::esc(&kept.join(", ")),
+                    crate::url::encode(s)
+                )
+            })
+            .collect();
+        let waiting = if self.chromium_sites.is_none() { "<p class=none>Asking Chromium what it keeps…</p>" } else { "" };
+        let rows = if rows.is_empty() { format!("{waiting}<p class=none>No site keeps anything here.</p>") } else { format!("{waiting}{rows}") };
+        let extra = "<p class=none>Forget takes a site's cookies, and in Chromium its local storage, IndexedDB, caches and service workers too. You are signed out of it.</p><a class=btn href=\"https://kamaitachi.local/forgetchromium\">Forget everything Chromium keeps</a> <a class=btn href=\"https://kamaitachi.local/forget\">Sign out of everything in lite</a>";
+        let html = places::page("Site data", "", "", "", &rows, extra);
+        let t = &mut self.tabs[i];
+        if push && !t.url.is_empty() && !t.url.starts_with("https://kamaitachi.local/sitedata") {
+            t.back.push((t.url.clone(), t.scroll));
+            t.fwd.clear();
+        }
+        t.full_mode = false;
+        t.url = "https://kamaitachi.local/sitedata".into();
+        self.show_html(i, &html, "Site data");
+    }
+
     // ---- passwords ----
 
     pub(super) fn show_passwords(&mut self, i: usize, find: &str, push: bool) {

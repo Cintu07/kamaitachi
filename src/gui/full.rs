@@ -40,6 +40,8 @@ pub enum Ev {
     ExtAdded { dir: String, result: std::result::Result<(String, String), String> },
     /// the extensions Chromium has; None when it could not say
     ExtList(Option<Vec<ExtInfo>>),
+    /// the sites Chromium keeps cookies for, and how many
+    CookieSites(Vec<(String, usize)>),
     /// a navigation to a malware or phishing site was stopped
     Danger { tab: u64, url: String },
 }
@@ -420,6 +422,10 @@ pub enum ExtJob {
     List,
     /// forget what Chromium keeps of these kinds (COREWEBVIEW2_BROWSING_DATA_KINDS)
     Clear(i32),
+    /// list the sites Chromium keeps cookies for
+    Cookies,
+    /// forget everything Chromium keeps for one site: cookies, storage, caches
+    ForgetSite(String),
 }
 
 #[derive(Clone, Debug)]
@@ -455,18 +461,45 @@ fn ext_list(l: Option<ICoreWebView2BrowserExtensionList>) -> Vec<ICoreWebView2Br
 /// Runs the jobs in order: each starts when the one before has finished, so the list
 /// asked for last shows what the others did.
 pub fn extension_jobs(ctl: &ICoreWebView2Controller, jobs: Vec<ExtJob>) {
-    match profile7(ctl) {
-        Some(p) => run_ext(p, jobs),
-        None => push(Ev::ExtList(None)),
+    match (profile7(ctl), unsafe { ctl.CoreWebView2() }) {
+        (Some(p), Ok(wv)) => run_ext(p, wv, jobs),
+        _ => push(Ev::ExtList(None)),
     }
 }
 
-fn run_ext(p: ICoreWebView2Profile7, mut jobs: Vec<ExtJob>) {
+/// Sites that keep IndexedDB in Chromium's profile, read from its folder names
+/// ("https_bsky.app_0.indexeddb.leveldb"): many apps keep all they have there and set
+/// no cookie at all.
+pub fn storage_sites() -> Vec<String> {
+    let dir = data_dir().join("webview2").join("EBWebView").join("Default").join("IndexedDB");
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let rest = n.strip_prefix("https_").or_else(|| n.strip_prefix("http_"))?;
+            let host = rest.rsplit_once('_')?.0;
+            Some(cookie_site(host))
+        })
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// The site a cookie's domain belongs to, the way the light engine's jar counts them.
+fn cookie_site(domain: &str) -> String {
+    crate::web::block::site(domain.trim_start_matches('.')).to_string()
+}
+
+fn run_ext(p: ICoreWebView2Profile7, wv: ICoreWebView2, mut jobs: Vec<ExtJob>) {
     if jobs.is_empty() {
         return;
     }
     let job = jobs.remove(0);
     let next = p.clone();
+    let view = wv.clone();
     let r = unsafe {
         match job {
             ExtJob::Add(dir) => {
@@ -483,7 +516,7 @@ fn run_ext(p: ICoreWebView2Profile7, mut jobs: Vec<ExtJob>) {
                             _ => Err("no extension".into()),
                         };
                         push(Ev::ExtAdded { dir, result });
-                        run_ext(next, jobs);
+                        run_ext(next, view, jobs);
                         Ok(())
                     })),
                 )
@@ -492,15 +525,77 @@ fn run_ext(p: ICoreWebView2Profile7, mut jobs: Vec<ExtJob>) {
                 Ok(p2) => p2.ClearBrowsingData(
                     COREWEBVIEW2_BROWSING_DATA_KINDS(kinds),
                     &ClearBrowsingDataCompletedHandler::create(Box::new(move |_| {
-                        run_ext(next, jobs);
+                        run_ext(next, view, jobs);
                         Ok(())
                     })),
                 ),
                 Err(e) => Err(e),
             },
+            ExtJob::Cookies => match wv.cast::<ICoreWebView2_2>().and_then(|w| w.CookieManager()) {
+                Ok(m) => m.GetCookies(
+                    PCWSTR::null(),
+                    &GetCookiesCompletedHandler::create(Box::new(move |_, list| {
+                        let mut sites: Vec<(String, usize)> = Vec::new();
+                        if let Some(l) = list {
+                            let mut n = 0u32;
+                            let _ = l.Count(&mut n);
+                            for i in 0..n {
+                                let Ok(c) = l.GetValueAtIndex(i) else { continue };
+                                let mut d = PWSTR::null();
+                                let _ = c.Domain(&mut d);
+                                let s = cookie_site(&take_pwstr(d));
+                                match sites.iter_mut().find(|x| x.0 == s) {
+                                    Some(x) => x.1 += 1,
+                                    None => sites.push((s, 1)),
+                                }
+                            }
+                        }
+                        push(Ev::CookieSites(sites));
+                        run_ext(next, view, jobs);
+                        Ok(())
+                    })),
+                ),
+                Err(e) => Err(e),
+            },
+            ExtJob::ForgetSite(site) => {
+                // every kind of storage, for the site with and without www
+                let mut r = Ok(());
+                for origin in [format!("https://{site}"), format!("https://www.{site}"), format!("http://{site}")] {
+                    let params = format!("{{\"origin\":{},\"storageTypes\":\"all\"}}", json_str(&origin));
+                    r = wv.CallDevToolsProtocolMethod(windows::core::w!("Storage.clearDataForOrigin"), &HSTRING::from(params), &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))));
+                }
+                // cookies set for a parent domain are not the origin's, so they go by name
+                if let Ok(m) = wv.cast::<ICoreWebView2_2>().and_then(|w| w.CookieManager()) {
+                    let m2 = m.clone();
+                    let s2 = site.clone();
+                    let _ = m.GetCookies(
+                        PCWSTR::null(),
+                        &GetCookiesCompletedHandler::create(Box::new(move |_, list| {
+                            if let Some(l) = list {
+                                let mut n = 0u32;
+                                let _ = l.Count(&mut n);
+                                for i in 0..n {
+                                    let Ok(c) = l.GetValueAtIndex(i) else { continue };
+                                    let mut d = PWSTR::null();
+                                    let _ = c.Domain(&mut d);
+                                    if cookie_site(&take_pwstr(d)) == s2 {
+                                        let _ = m2.DeleteCookie(&c);
+                                    }
+                                }
+                            }
+                            run_ext(next, view, jobs);
+                            Ok(())
+                        })),
+                    );
+                    r
+                } else {
+                    run_ext(next, view, jobs);
+                    r
+                }
+            }
             ExtJob::List => p.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |r, l| {
                 push(Ev::ExtList(r.ok().map(|_| ext_list(l).iter().map(ext_info).collect())));
-                run_ext(next, jobs);
+                run_ext(next, view, jobs);
                 Ok(())
             }))),
             ExtJob::Remove(_) | ExtJob::Enable(..) => {
@@ -512,20 +607,21 @@ fn run_ext(p: ICoreWebView2Profile7, mut jobs: Vec<ExtJob>) {
                 p.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_, l| {
                     let found = ext_list(l).into_iter().find(|e| ext_info(e).id == id);
                     let after = next.clone();
+                    let after_view = view.clone();
                     let rest = jobs.clone();
                     let done = match (found, on) {
                         (Some(e), Some(on)) => e.Enable(on, &BrowserExtensionEnableCompletedHandler::create(Box::new(move |_| {
-                            run_ext(after, rest);
+                            run_ext(after, after_view, rest);
                             Ok(())
                         }))),
                         (Some(e), None) => e.Remove(&BrowserExtensionRemoveCompletedHandler::create(Box::new(move |_| {
-                            run_ext(after, rest);
+                            run_ext(after, after_view, rest);
                             Ok(())
                         }))),
                         (None, _) => Err(windows::core::Error::empty()),
                     };
                     if done.is_err() {
-                        run_ext(next, jobs);
+                        run_ext(next, view, jobs);
                     }
                     Ok(())
                 })))

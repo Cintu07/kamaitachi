@@ -294,7 +294,8 @@ pub(super) fn html(find: &str, section: &str, extensions: &str) -> String {
         let kept = crate::net::cookies::sites();
         let detail = format!("Kept for {kept} site{}. Chromium keeps its own", if kept == 1 { "" } else { "s" });
         body.push_str("<h2>Sign-ins</h2><div class=card>");
-        body.push_str(&line("cookies", "Cookies and sign-ins", &detail, "<a class=btn href=\"https://kamaitachi.local/forget\">Sign out of everything</a>"));
+        body.push_str(&line("cookies", "Cookies and site storage", &detail, "<a class=btn href=\"https://kamaitachi.local/sitedata\">See each site</a>"));
+        body.push_str(&line("passwords", "Passwords", "Kept in Windows Credential Manager. Ctrl+Alt+L", "<a class=btn href=\"https://kamaitachi.local/passwords\">See them</a>"));
         body.push_str("</div>");
     }
     if body.is_empty() {

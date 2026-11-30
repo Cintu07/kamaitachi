@@ -286,6 +286,8 @@ struct App {
     offer: Option<passwords::Offer>,
     /// the accounts kept for a site, open under its sign-in box
     accounts: Option<passwords::Accounts>,
+    /// the sites Chromium keeps cookies for, as last asked; None before it answers
+    chromium_sites: Option<Vec<(String, usize)>>,
     /// the space being named in the address field
     renaming_space: Option<usize>,
     groups: Vec<groups::Group>,
@@ -467,6 +469,7 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             ext_popups: Vec::new(),
             offer: None,
             accounts: None,
+            chromium_sites: None,
             renaming_space: None,
             groups: Vec::new(),
             renaming_group: None,
@@ -1428,6 +1431,13 @@ impl App {
                     }
                     Err(e) => self.say(&format!("Chromium would not take it: {e}")),
                 },
+                full::Ev::CookieSites(v) => {
+                    self.chromium_sites = Some(v);
+                    let c = self.cur;
+                    if self.tabs[c].url.starts_with("https://kamaitachi.local/sitedata") {
+                        self.show_site_data(c, false);
+                    }
+                }
                 full::Ev::ExtList(list) => match list {
                     Some(v) => self.ext_listed(v),
                     None => {
@@ -1701,6 +1711,31 @@ impl App {
                     self.say("Chromium's passwords are forgotten");
                 }
                 return self.show_passwords(i, "", false);
+            }
+            if rest == "sitedata" {
+                // Chromium's own list comes when the hidden view has asked for it
+                self.chromium_sites = None;
+                self.ext_job(full::ExtJob::Cookies);
+                return self.show_site_data(i, push);
+            }
+            if let Some(s) = rest.strip_prefix("forgetsite?s=") {
+                let s = crate::url::percent_decode(s);
+                cookies::forget_site(&s);
+                save_cookies();
+                self.ext_job(full::ExtJob::ForgetSite(s.clone()));
+                self.ext_job(full::ExtJob::Cookies);
+                if let Some(v) = self.chromium_sites.as_mut() {
+                    v.retain(|x| x.0 != s);
+                }
+                self.say(&format!("everything {s} kept here is forgotten"));
+                return self.show_site_data(i, false);
+            }
+            if rest == "forgetchromium" {
+                // COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE: cookies, storage, caches
+                self.ext_job(full::ExtJob::Clear(1 << 7));
+                self.ext_job(full::ExtJob::Cookies);
+                self.say("Chromium's cookies and site storage are forgotten");
+                return self.show_site_data(i, false);
             }
             if rest == "clearhistory" {
                 places::clear_history();

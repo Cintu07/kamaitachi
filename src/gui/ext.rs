@@ -207,7 +207,9 @@ impl App {
 
     /// Queues work for Chromium's extension list and makes the hidden view to do it.
     pub(super) fn ext_job(&mut self, job: ExtJob) {
-        self.ext_jobs.push(job);
+        if !self.ext_jobs.contains(&job) {
+            self.ext_jobs.push(job);
+        }
         if !self.ext_jobs.contains(&ExtJob::List) {
             self.ext_jobs.push(ExtJob::List);
         } else {
