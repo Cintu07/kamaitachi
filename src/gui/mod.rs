@@ -17,6 +17,7 @@ mod prefs;
 mod settings;
 mod shell;
 mod sitecard;
+mod spaces;
 mod split;
 mod tabs;
 mod welcome;
@@ -149,6 +150,8 @@ struct Tab {
     peek: bool,
     /// a name you gave the tab, shown instead of its page's title
     name: Option<String>,
+    /// the space it is in, an index into App::spaces
+    space: usize,
 }
 
 impl Tab {
@@ -185,6 +188,7 @@ impl Tab {
             pinned: false,
             peek: false,
             name: None,
+            space: 0,
         }
     }
 
@@ -202,6 +206,8 @@ impl Tab {
 enum Hit {
     None,
     Divider,
+    Space(usize),
+    NewSpace,
     Tab(usize),
     Close(usize),
     NewTab,
@@ -244,6 +250,11 @@ struct App {
     renaming: Option<u64>,
     /// two tabs side by side
     split: Option<split::Split>,
+    spaces: Vec<spaces::Space>,
+    /// the space being named in the address field
+    renaming_space: Option<usize>,
+    /// the space the window's caption was last coloured for
+    caption_space: usize,
     dragging_split: bool,
     hover_link: Option<String>,
     hits: Vec<(Rect, Hit)>,
@@ -409,6 +420,9 @@ pub fn run(urls: Vec<String>) -> Result<(), String> {
             renaming: None,
             split: None,
             dragging_split: false,
+            spaces: spaces::load(),
+            renaming_space: None,
+            caption_space: 0,
             hover_link: None,
             hits: Vec::new(),
             edit: Edit::default(),
@@ -608,7 +622,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 if (lp.0 & 0xFFFF) as u32 == HTCLIENT {
                     let c = if app.over == Some(true) {
                         IDC_IBEAM
-                    } else if app.over == Some(false) || app.hover_link.is_some() || matches!(app.hover, Hit::Tab(_) | Hit::Close(_) | Hit::NewTab | Hit::Back | Hit::Fwd | Hit::Reload | Hit::Engine | Hit::Settings | Hit::Mute(_) | Hit::Suggest(_) | Hit::Star | Hit::Page(_)) {
+                    } else if app.over == Some(false) || app.hover_link.is_some() || matches!(app.hover, Hit::Tab(_) | Hit::Close(_) | Hit::NewTab | Hit::Back | Hit::Fwd | Hit::Reload | Hit::Engine | Hit::Settings | Hit::Mute(_) | Hit::Suggest(_) | Hit::Star | Hit::Page(_) | Hit::Space(_) | Hit::NewSpace) {
                         IDC_HAND
                     } else if app.hover == Hit::Divider || app.dragging_split {
                         IDC_SIZEWE
@@ -984,9 +998,16 @@ impl App {
     }
 
     fn new_tab(&mut self, url: &str) {
+        let sp = self.space();
+        self.new_tab_in(url, sp);
+    }
+
+    fn new_tab_in(&mut self, url: &str, space: usize) {
         let id = self.next_id;
         self.next_id += 1;
-        self.tabs.push(Tab::new(id));
+        let mut t = Tab::new(id);
+        t.space = space;
+        self.tabs.push(t);
         self.motion.opened.push((id, Instant::now()));
         self.cur = self.tabs.len() - 1;
         self.load(self.cur, url.to_string(), false);
@@ -1014,6 +1035,7 @@ impl App {
             }
         }
         self.remember_closed(i);
+        let sp = self.tabs[i].space;
         let partner = self.pane_of(i).and_then(|_| {
             let s = self.split.take()?;
             Some(if s.left == self.tabs[i].id { s.right } else { s.left })
@@ -1046,6 +1068,17 @@ impl App {
             self.cur = (0..self.tabs.len()).min_by_key(|&j| self.tabs[j].used.elapsed()).unwrap_or(0);
         } else if self.cur >= self.tabs.len() || self.cur > i {
             self.cur = self.cur.saturating_sub(1).min(self.tabs.len() - 1);
+        }
+        if self.tabs[self.cur].space != sp {
+            match (0..self.tabs.len()).filter(|&j| self.tabs[j].space == sp && !self.tabs[j].peek).min_by_key(|&j| self.tabs[j].used.elapsed()) {
+                Some(j) => self.cur = j,
+                // the space's last tab: it keeps a new one rather than vanish under you
+                None => {
+                    self.new_tab_in(START, sp);
+                    self.focus_addr();
+                    return;
+                }
+            }
         }
         self.relayout();
         self.update_title();
@@ -1146,6 +1179,11 @@ impl App {
         }
         for i in wake {
             self.wake(i);
+        }
+        let sp = self.space();
+        if sp != self.caption_space {
+            self.caption_space = sp;
+            self.frame_colors();
         }
         self.wake_asleep();
         if let Some(o) = other
@@ -1831,6 +1869,7 @@ impl App {
         let shown = if url == START { String::new() } else { url };
         self.blur();
         self.renaming = None;
+        self.renaming_space = None;
         self.edit = Edit::new(&shown);
         self.edit.select_all();
         if !self.addr_focused {
@@ -1955,6 +1994,7 @@ impl App {
         }
         if alt {
             match vk {
+                k if (VK_1.0..=VK_9.0).contains(&k.0) && !ctrl => self.go_space((k.0 - VK_1.0) as usize),
                 VK_LEFT => self.go_back(),
                 VK_RIGHT => self.go_fwd(),
                 VK_D => self.focus_addr(),
@@ -1979,11 +2019,7 @@ impl App {
                 VK_H if shift => self.start_pick(),
                 VK_U if shift => self.show_hidden(),
                 VK_P if shift => self.float_video(),
-                VK_OEM_4 | VK_OEM_6 if shift => {
-                    let n = self.tabs.len();
-                    let to = if vk == VK_OEM_4 { (self.cur + n - 1) % n } else { (self.cur + 1) % n };
-                    self.pick_tab(to);
-                }
+                VK_OEM_4 | VK_OEM_6 if shift => self.step_tab(vk == VK_OEM_4),
                 VK_R if shift => self.toggle_reading(),
                 VK_K if !shift => self.focus_addr(),
                 VK_F if !shift => self.open_find(),
@@ -1999,14 +2035,7 @@ impl App {
                     }
                 }
                 VK_Z if !shift && self.editing().is_none() => self.reopen_closed(),
-                VK_PRIOR | VK_NEXT => {
-                    let n = self.tabs.iter().filter(|t| !t.peek).count();
-                    if n > 0 {
-                        self.cur = if vk == VK_PRIOR { (self.cur + n - 1) % n } else { (self.cur + 1) % n };
-                        self.update_title();
-                        self.update_views();
-                    }
-                }
+                VK_PRIOR | VK_NEXT => self.step_tab(vk == VK_PRIOR),
                 VK_D if !shift => self.bookmark(),
                 VK_H if !shift => {
                     let c = self.cur;
@@ -2041,11 +2070,7 @@ impl App {
                     self.close_tab(c);
                 }
                 VK_R => self.reload(),
-                VK_TAB => {
-                    let n = self.tabs.len();
-                    let to = if shift { (self.cur + n - 1) % n } else { (self.cur + 1) % n };
-                    self.pick_tab(to);
-                }
+                VK_TAB => self.step_tab(shift),
                 VK_OEM_PLUS | VK_ADD => self.set_zoom(self.zoom * 1.1),
                 VK_OEM_MINUS | VK_SUBTRACT => self.set_zoom(self.zoom / 1.1),
                 VK_0 | VK_NUMPAD0 => self.set_zoom(1.0),
@@ -2054,10 +2079,12 @@ impl App {
                     self.copy(&u);
                 }
                 k if (VK_1.0..=VK_9.0).contains(&k.0) => {
-                    let i = (k.0 - VK_1.0) as usize;
-                    self.cur = if k == VK_9 { self.tabs.len() - 1 } else { i.min(self.tabs.len() - 1) };
-                    self.update_title();
-                    self.update_views();
+                    let order = self.visible_tabs();
+                    let n = (k.0 - VK_1.0) as usize;
+                    let at = if k == VK_9 { order.last() } else { order.get(n).or(order.last()) };
+                    if let Some(&i) = at {
+                        self.pick_tab(i);
+                    }
                 }
                 _ => return false,
             }
@@ -2168,6 +2195,8 @@ impl App {
                 self.update_views();
             }
             Hit::Engine => self.toggle_engine(),
+            Hit::Space(n) => self.go_space(n),
+            Hit::NewSpace => self.new_space(),
             Hit::Settings => {
                 let c = self.cur;
                 if self.tab().url == START {
@@ -2308,7 +2337,7 @@ impl App {
         let card = self.card_colour();
         self.hits.clear();
         let t0 = Instant::now();
-        self.gpu.begin(sk().frame);
+        self.gpu.begin(self.frame_colour());
         if self.peeking() {
             self.draw_peek_under();
         }

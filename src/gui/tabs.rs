@@ -42,7 +42,8 @@ impl App {
             // a tab still asleep keeps the place it had; a pinned one says so with a p
             let at = t.restore.filter(|_| t.asleep).unwrap_or(t.scroll);
             let name = t.name.as_deref().map(|n| format!("\t{}", n.replace(['\t', '\n'], " "))).unwrap_or_default();
-            out.push_str(&format!("{}{:.0}\t{}{name}\n", if t.pinned { "p" } else { "" }, at, if t.url.is_empty() { START } else { &t.url }));
+            let space = if t.space > 0 { format!("@{}:", t.space) } else { String::new() };
+            out.push_str(&format!("{}{space}{:.0}\t{}{name}\n", if t.pinned { "p" } else { "" }, at, if t.url.is_empty() { START } else { &t.url }));
         }
         if let Some(l) = self.split_line() {
             out.push_str(&l);
@@ -71,8 +72,10 @@ impl App {
             t.name = name.filter(|n| !n.is_empty());
             t.url = b.to_string();
             t.title = if b == START { "New tab".into() } else { host_of(b).trim_start_matches("www.").to_string() };
-            t.pinned = a.starts_with('p');
-            t.restore = Some(a.trim_start_matches('p').parse().unwrap_or(0.0));
+            let (pinned, space, scroll) = super::spaces::session_flags(a);
+            t.pinned = pinned;
+            t.space = space.min(self.spaces.len().saturating_sub(1));
+            t.restore = Some(scroll);
             t.asleep = true;
             self.tabs.push(t);
         }

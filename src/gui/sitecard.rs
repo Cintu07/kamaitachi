@@ -19,6 +19,9 @@ impl App {
     /// Enter while naming: the words become the tab's name, and nothing puts the page's
     /// own title back.
     pub(super) fn finish_rename(&mut self) {
+        if self.renaming_space.is_some() {
+            return self.finish_space_name();
+        }
         let Some(id) = self.renaming.take() else { return };
         let name = self.edit.text().trim().to_string();
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {

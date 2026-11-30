@@ -8,6 +8,7 @@
 use super::brush::Pencil;
 use super::design::{self, *};
 use super::prefs::{self, Side};
+use super::spaces;
 use super::*;
 
 /// One line under the address field.
@@ -136,7 +137,7 @@ impl App {
         let (x0, y0, x1, y1) = (b.x * k, b.y * k, (b.x + b.w) * k, (b.y + b.h) * k);
         let rk = r * k;
         let corners = [[x0, y0, x0 + rk, y0 + rk], [x1 - rk, y0, x1, y0 + rk], [x0, y1 - rk, x0 + rk, y1], [x1 - rk, y1 - rk, x1, y1]];
-        self.gpu.round_corners(x0, y0, x1 - x0, y1 - y0, rk, s.frame);
+        self.gpu.round_corners(x0, y0, x1 - x0, y1 - y0, rk, self.frame_colour());
         for clip in corners {
             self.gpu.ring(x0, y0, x1 - x0, y1 - y0, 1.0, edge, rk, clip);
         }
@@ -198,7 +199,8 @@ impl App {
         let (x0, w, h) = (col.x, col.w, col.h);
         let hover = self.hover;
         // the frame with no glass in it, for working out ink part of the way to the text
-        let ground = [s.frame[0], s.frame[1], s.frame[2], 255];
+        let f = self.frame_colour();
+        let ground = [f[0], f[1], f[2], 255];
         if p.autohide {
             // out over the page: solid, with a shadow on its open side
             let edge = if p.side == Side::Left { col.x + col.w } else { col.x - 8.0 };
@@ -271,9 +273,12 @@ impl App {
         let rh = self.row_h();
         let stride = rh + ROW_GAP;
         let size = if p.roomy { TITLE_ROOMY } else { TITLE };
-        let bottom = h - 46.0;
+        let bottom = h - 46.0 - spaces::STRIP_H;
         let ctrl = self.ctrl_held && p.tab_numbers;
         let paired = self.other_pane();
+        // Ctrl+1 to 9 count the tabs of this space as the column shows them
+        let order = self.visible_tabs();
+        let num = |i: usize| order.iter().position(|&j| j == i).filter(|n| ctrl && *n < 9).map(|n| n + 1);
         let pins: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].pinned && self.shown(i)).collect();
         let rows: Vec<usize> = (0..self.tabs.len()).filter(|&i| !self.tabs[i].pinned && self.shown(i)).collect();
         // pinned tabs: tiles across the top, as many to a line as fit at 44 wide, at most four
@@ -293,7 +298,7 @@ impl App {
                 }
                 let t = &self.tabs[i];
                 let full = t.full.is_some();
-                let (mark, c) = if ctrl && i < 9 { ((i + 1).to_string(), s.accent) } else { (Self::letter(t), if full { s.accent } else if cur { s.text } else { s.muted }) };
+                let (mark, c) = if let Some(nn) = num(i) { (nn.to_string(), s.accent) } else { (Self::letter(t), if full { s.accent } else if cur { s.text } else { s.muted }) };
                 let mw = self.ui_text(&mark, 13.0, 600, UI_FONT, c).1;
                 self.label(&mark, r.x + (r.w - mw) / 2.0, r.y + (r.h - 13.0 * 1.33) / 2.0, 13.0, 600, c, r.w, UI_FONT);
             }
@@ -363,7 +368,7 @@ impl App {
                 let letter = Self::letter(t);
                 let sq = Rect::new(r.x + LEAD, r.y + (r.h - MARK) / 2.0, MARK, MARK);
                 self.rect(sq, motion::fade(if cur { s.field } else { design::tile_live() }, fa), 4.0);
-                let (mark, mark_c) = if ctrl && i < 9 { ((i + 1).to_string(), s.accent) } else { (letter, if full { s.accent } else if cur { s.text } else { s.muted }) };
+                let (mark, mark_c) = if let Some(nn) = num(i) { (nn.to_string(), s.accent) } else { (letter, if full { s.accent } else if cur { s.text } else { s.muted }) };
                 let mw = self.ui_text(&mark, 9.5, 600, UI_FONT, mark_c).1;
                 self.label(&mark, sq.x + (MARK - mw) / 2.0, sq.y + (MARK - 9.5 * 1.33) / 2.0, 9.5, 600, motion::fade(mark_c, fa), MARK, UI_FONT);
                 // the ink: full on the tab you are on, most of the way under the pointer,
@@ -411,8 +416,10 @@ impl App {
             let tx = r.x + LEAD + MARK + SPACING;
             self.label("New tab", tx, r.y + (r.h - size * give * 1.33) / 2.0, size * give, 400, c, r.w - (tx - r.x), UI_FONT);
         }
-        // the foot: settings, bookmarks, history and downloads, then what this all costs
+        // the foot: the spaces, then settings, bookmarks, history and downloads, and what
+        // this all costs
         let fy = h - 39.0;
+        self.draw_spaces(x0, w, fy - spaces::STRIP_H - 2.0);
         let foot = [(Hit::Settings, '\u{E713}'), (Hit::Page("bookmarks"), '\u{E728}'), (Hit::Page("history"), '\u{E81C}'), (Hit::Page("downloads"), '\u{E896}')];
         for (n, (hit, glyph)) in foot.into_iter().enumerate() {
             let r = Rect::new(x0 + PAD + n as f32 * (DOOR + DOOR_GAP), fy, DOOR, DOOR);
@@ -541,7 +548,7 @@ impl App {
 
     /// What the field offers under what was typed.
     pub(super) fn suggestions(&self) -> Vec<Suggest> {
-        if self.renaming.is_some() {
+        if self.renaming.is_some() || self.renaming_space.is_some() {
             return Vec::new();
         }
         let q = self.edit.text();
@@ -607,7 +614,9 @@ impl App {
             self.rect(Rect::new(tx + a, ty, z - a, th), [ac[0], ac[1], ac[2], 60], 3.0);
         }
         let text_y = r.y + (FIELD_H - FIELD_TEXT * 1.33) / 2.0;
-        let hint = if self.renaming.is_some() { "Name this tab, or leave it empty for the page's title" } else { "Search or type an address" };
+        let hint = if self.renaming_space.is_some() {
+            "Name this space"
+        } else if self.renaming.is_some() { "Name this tab, or leave it empty for the page's title" } else { "Search or type an address" };
         if shown.is_empty() {
             self.label(hint, tx, text_y, FIELD_TEXT, 400, s.faint, r.w - FIELD_INSET - FIELD_PAD, UI_FONT);
         } else {
@@ -655,7 +664,7 @@ impl App {
         match vk {
             VK_DOWN if n > 0 => self.addr_pick = (self.addr_pick + 1).min(n - 1),
             VK_UP => self.addr_pick = self.addr_pick.saturating_sub(1),
-            VK_RETURN if self.renaming.is_some() => self.finish_rename(),
+            VK_RETURN if self.renaming.is_some() || self.renaming_space.is_some() => self.finish_rename(),
             VK_RETURN => self.take_suggestion(self.addr_pick),
             VK_ESCAPE => self.addr_focused = false,
             _ => return false,

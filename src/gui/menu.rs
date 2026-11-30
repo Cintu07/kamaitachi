@@ -31,17 +31,22 @@ pub(super) enum Act {
     BlockAds,
     SplitWith,
     Unsplit,
+    MoveTo(usize),
+    NewSpace,
+    RenameSpace,
+    DeleteSpace,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum Target {
     Tab(u64),
+    Space(usize),
     Link(String),
 }
 
 pub(super) struct Menu {
     target: Target,
-    items: Vec<(&'static str, Act)>,
+    items: Vec<(String, Act)>,
     /// window css px
     r: Rect,
     hover: Option<usize>,
@@ -56,7 +61,19 @@ impl App {
 
     /// The tabs the column shows: not a peek.
     pub(super) fn shown(&self, i: usize) -> bool {
-        !self.tabs[i].peek
+        !self.tabs[i].peek && self.tabs[i].space == self.space()
+    }
+
+    /// Ctrl+Tab and the like: the next tab of the space, or the one before.
+    pub(super) fn step_tab(&mut self, back: bool) {
+        let order = self.visible_tabs();
+        let n = order.len();
+        if n == 0 {
+            return;
+        }
+        let at = order.iter().position(|&i| i == self.cur).unwrap_or(0);
+        let to = if back { (at + n - 1) % n } else { (at + 1) % n };
+        self.pick_tab(order[to]);
     }
 
     // ---- menus ----
@@ -66,6 +83,7 @@ impl App {
         self.mouse_move(x, y);
         let target = match self.hover {
             Hit::Tab(i) | Hit::Close(i) | Hit::Mute(i) => Target::Tab(self.tabs[i].id),
+            Hit::Space(n) => Target::Space(n),
             _ => match self.hover_link.clone().filter(|l| !l.starts_with(layout::PRESS)) {
                 Some(l) => Target::Link(l),
                 None => return false,
@@ -102,9 +120,22 @@ impl App {
                     }
                 }
                 v.extend([("Bookmark", Act::Bookmark), ("Copy address", Act::CopyAddress), ("Close", Act::Close), ("Close other tabs", Act::CloseOthers)]);
+                let mut v: Vec<(String, Act)> = v.into_iter().map(|(a, b)| (a.to_string(), b)).collect();
+                // the other spaces, before closing, so the menu reads: what it is, where it goes, its end
+                let at = v.len() - 2;
+                let sp = t.space;
+                let moves: Vec<(String, Act)> = self.spaces.iter().enumerate().filter(|(n, _)| *n != sp).take(6).map(|(n, s)| (format!("Move to {}", s.name), Act::MoveTo(n))).chain(Some(("Move to a new space".to_string(), Act::NewSpace))).collect();
+                v.splice(at..at, moves);
                 v
             }
-            Target::Link(_) => vec![("Open in new tab", Act::NewTab), ("Peek", Act::Peek), ("Copy link address", Act::CopyLink)],
+            Target::Space(_) => {
+                let mut v = vec![("Rename this space".to_string(), Act::RenameSpace)];
+                if self.spaces.len() > 1 {
+                    v.push(("Delete this space, keeping its tabs".to_string(), Act::DeleteSpace));
+                }
+                v
+            }
+            Target::Link(_) => vec![("Open in new tab".to_string(), Act::NewTab), ("Peek".to_string(), Act::Peek), ("Copy link address".to_string(), Act::CopyLink)],
         };
         let (w, h) = (self.w as f32 / self.scale, self.h as f32 / self.scale);
         let mh = items.len() as f32 * ROW + 10.0;
@@ -153,9 +184,19 @@ impl App {
                 Act::CopyLink => self.copy(url),
                 _ => {}
             },
+            Target::Space(n) => match act {
+                Act::RenameSpace => self.rename_space(*n),
+                Act::DeleteSpace => self.delete_space(*n),
+                _ => {}
+            },
             Target::Tab(id) => {
                 let Some(i) = self.index_of(*id) else { return };
                 match act {
+                    Act::MoveTo(n) => self.move_to_space(i, n),
+                    Act::NewSpace => {
+                        let n = self.add_space();
+                        self.move_to_space(i, n);
+                    }
                     Act::Pin | Act::Unpin => self.set_pinned(i, act == Act::Pin),
                     Act::Duplicate => {
                         let (url, scroll) = (self.tabs[i].url.clone(), self.tabs[i].scroll);

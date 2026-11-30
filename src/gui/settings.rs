@@ -143,6 +143,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Tab, Ctrl+1 to 9", "next tab, a tab by number"),
     ("Ctrl+Shift+[ and ]", "the tab before, the tab after"),
     ("Ctrl+Alt+N", "a new tab side by side with this page"),
+    ("Alt+1 to 9", "go to another space"),
     ("Ctrl+Alt+Left and Right", "from one page of a pair to the other"),
     ("Ctrl+S", "put the column of tabs away, or bring it back"),
     ("Ctrl+Shift+E", "this site in the other engine"),
@@ -403,7 +404,8 @@ impl App {
     /// the glass behind the whole window when it is on.
     pub(super) fn frame_colors(&self) {
         use windows::Win32::UI::Controls::MARGINS;
-        let s = sk();
+        let mut s = sk();
+        s.frame = self.frame_colour();
         let glass = s.frame[3] < 255;
         unsafe {
             // Acrylic: Windows blurs what is behind the window and shows it through every
