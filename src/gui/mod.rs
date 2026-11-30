@@ -20,6 +20,7 @@ mod shell;
 mod sitecard;
 mod import;
 mod spaces;
+mod strip;
 mod split;
 mod tabs;
 mod welcome;
@@ -2080,6 +2081,7 @@ impl App {
                     self.show_place(c, "bookmarks", "", true);
                 }
                 VK_M => self.toggle_mute(),
+                VK_S if shift => self.turn_tabs(),
                 VK_S => {
                     self.column_hidden = !self.column_hidden;
                     self.sync_size();

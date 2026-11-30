@@ -28,20 +28,20 @@ impl App {
     /// How much room the column takes from the page: none when it is put away, or when
     /// it only slides out at the edge.
     pub(super) fn column_w(&self) -> f32 {
-        if self.column_hidden || prefs::get().autohide { 0.0 } else { prefs::get().column }
+        if self.column_hidden || prefs::get().autohide || self.tabs_on_top() { 0.0 } else { prefs::get().column }
     }
 
     /// Whether the column is drawn: always, unless it hides at the edge and the mouse
     /// has not brought it out.
     pub(super) fn column_out(&self) -> bool {
-        !self.column_hidden && (!prefs::get().autohide || self.col_peek)
+        !self.column_hidden && (!prefs::get().autohide || self.col_peek || self.tabs_on_top())
     }
 
     /// The column slides out when the mouse reaches its edge of the window, and goes
     /// away when the mouse leaves it. Returns whether that changed.
     pub(super) fn edge_reveal(&mut self, x: f32) -> bool {
         let p = prefs::get();
-        if !p.autohide || self.column_hidden {
+        if !p.autohide || self.column_hidden || p.side == Side::Top {
             return false;
         }
         let (cx, w) = (x / self.scale, self.w as f32 / self.scale);
@@ -60,6 +60,7 @@ impl App {
         match prefs::get().side {
             Side::Left => Rect::new(0.0, 0.0, cw, h),
             Side::Right => Rect::new(w - cw, 0.0, cw, h),
+            Side::Top => Rect::new(0.0, 0.0, w, if self.column_hidden { 0.0 } else { STRIP }),
         }
     }
 
@@ -76,7 +77,8 @@ impl App {
         let cw = self.column_w();
         let x = if p.side == Side::Left && cw > 0.0 { cw } else { g };
         let right = if p.side == Side::Right && cw > 0.0 { w - cw } else { w - g };
-        let b = Rect::new(x, g, (right - x).max(1.0), (h - 2.0 * g).max(1.0));
+        let top = if p.side == Side::Top && !self.column_hidden { STRIP } else { g };
+        let b = Rect::new(x, top, (right - x).max(1.0), (h - top - g).max(1.0));
         if let (Some(right), Some(s)) = (self.pane_of(i), self.split.as_ref()) {
             let lw = ((b.w - CARD_GAP) * s.part).round();
             return if right { Rect::new(b.x + lw + CARD_GAP, b.y, b.w - CARD_GAP - lw, b.h) } else { Rect::new(b.x, b.y, lw, b.h) };
@@ -192,6 +194,9 @@ pub(super) fn letter_of(t: &Tab) -> String {
 
 impl App {
     pub(super) fn draw_column(&mut self) {
+        if self.tabs_on_top() {
+            return self.draw_strip();
+        }
         if !self.column_out() {
             return;
         }
@@ -458,6 +463,10 @@ impl App {
 
     /// One of the small square buttons in the column: its shade under the pointer, a
     /// little give under a press, and its glyph, grey when there is nothing to do.
+    pub(super) fn door_at(&mut self, r: Rect, hit: Hit, glyph: char, on: bool) {
+        self.door(r, hit, glyph, on);
+    }
+
     fn door(&mut self, r: Rect, hit: Hit, glyph: char, on: bool) {
         let s = sk();
         self.hits.push((r, hit));
@@ -470,7 +479,7 @@ impl App {
         self.icon(glyph, r.x + r.w / 2.0, r.y + r.h / 2.0, 12.5, c);
     }
 
-    fn can_go(&self) -> (bool, bool) {
+    pub(super) fn can_go(&self) -> (bool, bool) {
         if self.tabs.is_empty() {
             return (false, false);
         }

@@ -59,6 +59,16 @@ impl App {
             return if self.page_box().contains(cx, cy) || self.other_pane().is_some_and(|o| self.page_box_for(o).contains(cx, cy)) { Drop::Page } else { Drop::Nowhere };
         }
         let tabs: Vec<(usize, Rect)> = self.hits.iter().filter_map(|(r, h)| if let Hit::Tab(j) = h { Some((*j, *r)) } else { None }).filter(|(j, _)| self.tabs[*j].id != d.id).collect();
+        if self.tabs_on_top() {
+            // along the strip: before the first tab whose middle is right of the mouse
+            return match tabs.iter().find(|(_, r)| cx < r.x + r.w / 2.0) {
+                Some(&(j, r)) => Drop::Column { before: Some(j), pinned: self.tabs[j].pinned, line: Rect::new(r.x - 2.0, r.y, 2.0, r.h) },
+                None => {
+                    let r = tabs.last().map_or(col, |t| t.1);
+                    Drop::Column { before: None, pinned: false, line: Rect::new(r.x + r.w + 1.0, r.y, 2.0, r.h) }
+                }
+            };
+        }
         // onto a pinned square: pinned, before it
         if let Some(&(j, r)) = tabs.iter().find(|(j, r)| self.tabs[*j].pinned && r.contains(cx, cy)) {
             return Drop::Column { before: Some(j), pinned: true, line: Rect::new(r.x - 3.0, r.y, 2.0, r.h) };

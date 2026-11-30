@@ -17,6 +17,8 @@ pub enum Theme {
 pub enum Side {
     Left,
     Right,
+    /// across the top, above the page
+    Top,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -190,7 +192,12 @@ impl Prefs {
             }
             .into(),
             "accent" => self.accent.to_string(),
-            "side" => if self.side == Side::Left { "left" } else { "right" }.into(),
+            "side" => match self.side {
+                Side::Left => "left",
+                Side::Right => "right",
+                Side::Top => "top",
+            }
+            .into(),
             "column" => format!("{:.0}", self.column),
             "search" => self.search.to_string(),
             "sleep_after" => self.sleep_after.to_string(),
@@ -249,6 +256,7 @@ impl Prefs {
                 self.side = match v {
                     "left" => Side::Left,
                     "right" => Side::Right,
+                    "top" => Side::Top,
                     _ => return false,
                 }
             }
