@@ -116,6 +116,45 @@ pub fn forget_site(s: &str) {
     j.changed = true;
 }
 
+/// A cookie as another cookie jar takes it.
+#[derive(Debug, PartialEq)]
+pub struct Given {
+    pub name: String,
+    pub value: String,
+    /// with a leading dot when the site's subdomains get it too
+    pub domain: String,
+    pub path: String,
+    /// unix seconds; 0 for one that lasts until the browser closes
+    pub until: u64,
+    /// 0 strict, 1 lax, 2 none
+    pub same: u8,
+}
+
+/// The cookies kept for the site `host` is on, to hand to Chromium when that site moves
+/// there, so a sign-in made in the light engine goes with it.
+pub fn of_site(host: &str) -> Vec<Given> {
+    let mut j = lock();
+    let now = now();
+    j.all.retain(|c| c.until == 0 || c.until > now);
+    let s = site(host);
+    j.all
+        .iter()
+        .filter(|c| site(&c.host) == s)
+        .map(|c| Given {
+            name: c.name.clone(),
+            value: c.value.clone(),
+            domain: if c.host_only { c.host.clone() } else { format!(".{}", c.host) },
+            path: c.path.clone(),
+            until: c.until,
+            same: match c.same {
+                SameSite::Strict => 0,
+                SameSite::Lax => 1,
+                SameSite::None => 2,
+            },
+        })
+        .collect()
+}
+
 pub fn forget() {
     let mut j = lock();
     j.all.clear();
@@ -349,6 +388,21 @@ fn date(s: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_site_hands_over_its_own_cookies_and_no_one_elses() {
+        let mut jar = Jar::default();
+        let why = Purpose { from: "", page: true, post: false };
+        jar.store("a=1; Path=/", "www.shop.example", "/", why, 100);
+        jar.store("b=2; Domain=shop.example; SameSite=Strict", "www.shop.example", "/", why, 100);
+        jar.store("c=3", "other.example", "/", why, 100);
+        let n = jar.all.len();
+        assert_eq!(n, 3);
+        let mine: Vec<&Cookie> = jar.all.iter().filter(|c| site(&c.host) == site("login.shop.example")).collect();
+        assert_eq!(mine.len(), 2);
+        assert!(mine.iter().any(|c| c.name == "b" && !c.host_only));
+    }
+
     use super::*;
 
     const NOW: u64 = 1_800_000_000;

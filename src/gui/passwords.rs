@@ -241,7 +241,8 @@ impl App {
         let who = if o.user.is_empty() { String::new() } else { format!(" for {}", o.user) };
         let words = format!("Keep the password{who} on {}?", o.host.trim_start_matches("www."));
         let ww = self.ui_text(&words, 13.0, 400, UI_FONT, s.text).1;
-        let w = ww + 32.0 + 76.0 + 96.0;
+        // the words, then room before the two buttons
+        let w = ww + 36.0 + 16.0 + 168.0;
         let r = Rect::new(b.x + (b.w - w) / 2.0, b.y + b.h - 64.0, w, 44.0);
         self.panel(r, 12.0, &LIST_SHADOW, 1.0);
         self.icon('\u{E72E}', r.x + 20.0, r.y + 22.0, 12.0, s.muted);

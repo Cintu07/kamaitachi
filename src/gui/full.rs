@@ -404,6 +404,34 @@ fn json_number(json: &str, name: &str, key: &str) -> Option<f64> {
     object.split_once(&format!("\"{key}\":"))?.1.split(',').next()?.trim().parse().ok()
 }
 
+/// Gives Chromium the light engine's cookies for the site `url` is on, before it goes
+/// there. They are marked so the page's scripts cannot read them, since the light
+/// engine never noted whether the site wanted that, and as sent only over https, since
+/// the light engine only fetches https.
+pub fn give_cookies(wv: &ICoreWebView2, url: &str) {
+    let given = crate::net::cookies::of_site(&host_of(url));
+    if given.is_empty() {
+        return;
+    }
+    let Ok(m) = (unsafe { wv.cast::<ICoreWebView2_2>().and_then(|w| w.CookieManager()) }) else { return };
+    for g in given {
+        unsafe {
+            let Ok(c) = m.CreateCookie(&HSTRING::from(&g.name), &HSTRING::from(&g.value), &HSTRING::from(&g.domain), &HSTRING::from(&g.path)) else { continue };
+            if g.until > 0 {
+                let _ = c.SetExpires(g.until as f64);
+            }
+            let _ = c.SetIsSecure(true);
+            let _ = c.SetIsHttpOnly(true);
+            let _ = c.SetSameSite(match g.same {
+                0 => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT,
+                2 => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_NONE,
+                _ => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_LAX,
+            });
+            let _ = m.AddOrUpdateCookie(&c);
+        }
+    }
+}
+
 /// Asks for a png of the page, the part that shows or all of it; it arrives as Ev::Shot.
 /// Chromium draws the whole page in one go, so a very long one is cut at 12,000 px.
 pub fn picture(wv: &ICoreWebView2, whole: bool) {

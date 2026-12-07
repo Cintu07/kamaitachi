@@ -1558,6 +1558,7 @@ impl App {
         let id = t.id;
         t.parked = false;
         if let Some(f) = &t.full {
+            full::give_cookies(&f.wv, &url);
             full::navigate(&f.wv, &url);
         } else {
             t.pending = Some(url);
@@ -1675,6 +1676,7 @@ impl App {
                     match full::wire(&ctl, tab, env) {
                         Ok(wv) => {
                             if let Some(u) = self.tabs[i].pending.take() {
+                                full::give_cookies(&wv, &u);
                                 full::navigate(&wv, &u);
                             }
                             if self.tabs[i].muted {
