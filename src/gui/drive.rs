@@ -5,7 +5,8 @@
 //! HAYATE_DO="on q; type weasel; key enter" searches. The steps are: `on NAME` (click the
 //! control with that name), `click X Y` and `move X Y` (page css px from the top of the
 //! window's page),
-//! `up` (the button comes up where the mouse is), `type TEXT`, and `key` with enter, tab, escape, up, down, back, ctrl+a and so on.
+//! `up` (the button comes up where the mouse is), `js CODE` (in a Chromium page, as if
+//! clicked), `type TEXT`, and `key` with enter, tab, escape, up, down, back, ctrl+a and so on.
 
 use super::*;
 
@@ -60,6 +61,12 @@ impl App {
                 }
             }
             "type" => rest.chars().for_each(|c| self.type_char(c)),
+            // script in a Chromium page, as if clicked: to start a video, say
+            "js" => {
+                if let Some(f) = &self.tab().full {
+                    full::as_if_clicked(&f.wv, rest);
+                }
+            }
             "key" => {
                 let (ctrl, name) = rest.strip_prefix("ctrl+").map_or((false, rest), |n| (true, n));
                 let (alt, name) = name.strip_prefix("alt+").map_or((false, name), |n| (true, n));

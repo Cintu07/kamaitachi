@@ -543,7 +543,12 @@ pub fn mute(wv: &ICoreWebView2, on: bool) {
 /// script run as if the person had clicked, and ExecuteScript is not one.
 pub fn float_video(wv: &ICoreWebView2) {
     const JS: &str = "(()=>{const v=[...document.querySelectorAll('video')].filter(v=>v.readyState>0);if(!v.length)return;if(document.pictureInPictureElement){document.exitPictureInPicture();return}const p=v.find(v=>!v.paused)||v.sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0];p.disablePictureInPicture=false;p.requestPictureInPicture()})()";
-    let params = format!("{{\"expression\":{},\"userGesture\":true}}", json_str(JS));
+    as_if_clicked(wv, JS);
+}
+
+/// Runs script in the page as if the person had just clicked, which some calls need.
+pub fn as_if_clicked(wv: &ICoreWebView2, js: &str) {
+    let params = format!("{{\"expression\":{},\"userGesture\":true}}", json_str(js));
     unsafe {
         let _ = wv.CallDevToolsProtocolMethod(windows::core::w!("Runtime.evaluate"), &HSTRING::from(params), &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))));
     }
