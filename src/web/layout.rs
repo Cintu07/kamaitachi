@@ -766,9 +766,26 @@ impl<'a> Layout<'a> {
                         }
                     }
                     let (m, _) = self.margins(s, w);
-                    let top = cursor + collapse(prev_mb, m[0]) - m[0];
-                    let (bx0, bx1) = floats.band(top + m[0], x, x + w);
-                    let narrowed = bx0 > x + 0.5 || bx1 < x + w - 0.5;
+                    let mut top = cursor + collapse(prev_mb, m[0]) - m[0];
+                    // A plain block keeps its full width and lets the floats beside it
+                    // narrow only its lines, as in css. Squeezing the whole box into the
+                    // room beside them left none at all next to a float as wide as the
+                    // column (the float grids of Foundation and Bootstrap 3), and its text
+                    // then went down one letter a line.
+                    let own_area = s.overflow != 0 || matches!(s.display, Display::Flex | Display::Grid | Display::Table | Display::TableCell | Display::InlineBlock);
+                    let (mut bx0, mut bx1) = floats.band(top + m[0], x, x + w);
+                    if own_area {
+                        // one with an area of its own goes below floats it does not fit beside
+                        let least = self.intrinsic(e).0.min(w);
+                        let mut guard = 0;
+                        while bx1 - bx0 < least - 0.5 && guard < 50 {
+                            let Some(b) = floats.next_bottom(top + m[0]) else { break };
+                            top = b - m[0];
+                            (bx0, bx1) = floats.band(top + m[0], x, x + w);
+                            guard += 1;
+                        }
+                    }
+                    let narrowed = own_area && (bx0 > x + 0.5 || bx1 < x + w - 0.5);
                     let bo = if narrowed {
                         let mut own = Floats::default();
                         self.block(e, bx0, top, bx1 - bx0, Opt { cbh, ..Default::default() }, &mut own)
@@ -794,9 +811,24 @@ impl<'a> Layout<'a> {
             return;
         }
         let items = std::mem::take(run);
-        let top = *cursor + *prev_mb;
-        let (bx0, bx1) = floats.band(top, x, x + w);
-        let pb = self.build_para(&items, ps, Some(bx1 - bx0));
+        let mut top = *cursor + *prev_mb;
+        let (mut bx0, mut bx1) = floats.band(top, x, x + w);
+        let mut pb = self.build_para(&items, ps, Some(bx1 - bx0));
+        if bx1 - bx0 < w - 0.5 {
+            // too little room beside the floats for its longest word: below them, as a line
+            // box that does not fit moves down in css
+            let least = self.text.widths(&pb.para).0.min(w);
+            let mut guard = 0;
+            while bx1 - bx0 < least - 0.5 && guard < 50 {
+                let Some(b) = floats.next_bottom(top) else { break };
+                top = b;
+                (bx0, bx1) = floats.band(top, x, x + w);
+                guard += 1;
+            }
+            if guard > 0 {
+                pb = self.build_para(&items, ps, Some(bx1 - bx0));
+            }
+        }
         for a in &pb.abs {
             self.queue_abs(*a, bx0, top, w);
         }
@@ -2568,6 +2600,26 @@ pub mod tests {
         assert_eq!((r.x, r.w), (440.0, 60.0));
         assert_eq!(l.y, 10.0, "centered in the 40px line");
         assert_eq!(r.y, 5.0);
+    }
+
+    #[test]
+    fn a_float_as_wide_as_its_column_pushes_the_next_one_down() {
+        // the float grid of Foundation and Bootstrap 3: each row holds a float a little
+        // wider than the row, and the rows themselves have no height
+        let css = ".c{padding:0 15px;width:100%;float:left}.r{width:100%;max-width:1000px;margin:0 auto}";
+        let dl = render("<div class=r><div class=c>one</div></div><div class=r><div class=c>two</div></div>", css, 1180.0);
+        let firsts: Vec<(f32, f32)> = dl.items.iter().filter_map(|it| if let Item::Text { start, len, .. } = it { (*len > 0).then(|| (dl.glyphs[*start as usize].x, dl.glyphs[*start as usize].y)) } else { None }).collect();
+        assert_eq!(firsts.len(), 2);
+        // both start at the row's left, inside its padding, and the second is below the first
+        assert!((firsts[0].0 - 105.0).abs() < 1.0 && (firsts[1].0 - 105.0).abs() < 1.0, "{firsts:?}");
+        assert!(firsts[1].1 > firsts[0].1, "{firsts:?}");
+    }
+
+    #[test]
+    fn text_with_no_room_beside_a_float_goes_below_it() {
+        let dl = render("<div class=f>float</div><p>alongside</p>", ".f{float:left;width:100px;height:40px}", 100.0);
+        let y = dl.items.iter().filter_map(|it| if let Item::Text { start, len, .. } = it { (*len > 0).then(|| dl.glyphs[*start as usize].y) } else { None }).nth(1).unwrap();
+        assert!(y >= 40.0, "the paragraph's text starts at {y}, inside the float");
     }
 
     #[test]
