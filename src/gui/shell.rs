@@ -155,6 +155,19 @@ impl App {
         self.gpu.rect(x0 + rk, y1 - 1.0, x1 - x0 - 2.0 * rk, 1.0, line, 0.0, gpu::NO_CLIP);
         self.gpu.rect(x0, y0 + rk, 1.0, y1 - y0 - 2.0 * rk, line, 0.0, gpu::NO_CLIP);
         self.gpu.rect(x1 - 1.0, y0 + rk, 1.0, y1 - y0 - 2.0 * rk, line, 0.0, gpu::NO_CLIP);
+        if focused {
+            // a second line just outside, in the gap: a Chromium page covers its own edge,
+            // and the page in front of a pair has to show which it is all the same
+            let (o, w) = (2.0 * k, 2.0 * k);
+            let (x0, y0, x1, y1, rk) = (x0 - o, y0 - o, x1 + o, y1 + o, rk + o);
+            for clip in [[x0, y0, x0 + rk, y0 + rk], [x1 - rk, y0, x1, y0 + rk], [x0, y1 - rk, x0 + rk, y1], [x1 - rk, y1 - rk, x1, y1]] {
+                self.gpu.ring(x0, y0, x1 - x0, y1 - y0, w, edge, rk, clip);
+            }
+            self.gpu.rect(x0 + rk, y0, x1 - x0 - 2.0 * rk, w, edge, 0.0, gpu::NO_CLIP);
+            self.gpu.rect(x0 + rk, y1 - w, x1 - x0 - 2.0 * rk, w, edge, 0.0, gpu::NO_CLIP);
+            self.gpu.rect(x0, y0 + rk, w, y1 - y0 - 2.0 * rk, edge, 0.0, gpu::NO_CLIP);
+            self.gpu.rect(x1 - w, y0 + rk, w, y1 - y0 - 2.0 * rk, edge, 0.0, gpu::NO_CLIP);
+        }
     }
 
     /// A thin line along the card's top while the page loads.
