@@ -92,6 +92,9 @@ impl App {
             let mut png = image::PngFile::new(path, w as u32, total)?;
             for (first, keep) in screens(total, h as u32) {
                 self.tab_mut().scroll = first as f32 / k;
+                // the pictures of this screenful, which may not have been decoded yet
+                let top = first as f32 / k;
+                self.pics_now(top, top + keep as f32 / k);
                 let (_, fw, px) = self.page_frame()?;
                 if !png.rows(&cut(&px, fw, x, y, w, keep as usize)) {
                     return None;

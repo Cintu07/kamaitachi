@@ -19,6 +19,7 @@ mod drag;
 mod pick;
 mod over;
 mod passwords;
+mod pics;
 mod places;
 mod prefs;
 mod settings;
@@ -91,7 +92,9 @@ pub struct Page {
 
 enum Msg {
     Preview { tab: u64, seq: u64, dl: DisplayList, url: String },
-    Done { tab: u64, seq: u64, page: Box<Page>, dl: DisplayList, pixels: Vec<(u32, u32, u32, Vec<u8>)>, blocked: u32 },
+    Done { tab: u64, seq: u64, page: Box<Page>, dl: DisplayList, pixels: Vec<(u32, u32, u32, Vec<u8>)>, raw: Vec<Option<Vec<u8>>>, blocked: u32 },
+    /// a picture decoded as it came near the screen
+    Pixels { tab: u64, seq: u64, id: u32, px: Option<(u32, u32, Vec<u8>)> },
     Fail { tab: u64, seq: u64, err: String, url: String },
     /// the address was a file, now kept in Downloads
     Saved { tab: u64, seq: u64, name: String },
@@ -138,6 +141,8 @@ struct Tab {
     /// a newer navigation makes older results stale
     seq: u64,
     tex: HashMap<u32, paint::Image>,
+    /// the page's pictures as they came, decoded into `tex` as they come near
+    pics: Option<pics::Pics>,
     restore: Option<f32>,
     vw: f32,
     /// this tab runs in the full engine
@@ -193,6 +198,7 @@ impl Tab {
             loading: false,
             seq: 0,
             tex: HashMap::new(),
+            pics: None,
             restore: None,
             vw: 0.0,
             full_mode: false,
@@ -1036,11 +1042,19 @@ fn load_page(req: load::Request, vw: f32, vh: f32, dpr: f32, tab: u64, seq: u64,
                 e.1 = e.1.max(r.h);
             }
         }
-        let jobs: Vec<(u32, (f32, f32))> = want.into_iter().filter(|(id, _)| bytes.get(*id as usize).is_some_and(|b| b.is_some())).collect();
+        // the first three screens are decoded now; the rest as you scroll to them
+        let mut first: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        for it in &dl.items {
+            if let Item::Image { r, img, .. } = it
+                && r.y < 3.0 * vh
+            {
+                first.insert(*img);
+            }
+        }
+        let jobs: Vec<(u32, (f32, f32))> = want.into_iter().filter(|(id, _)| first.contains(id) && bytes.get(*id as usize).is_some_and(|b| b.is_some())).collect();
         let pixels = decode_images(&jobs, &bytes, dpr);
         let page = Box::new(Page { doc, styles, images, files: Vec::new() });
-        drop(bytes);
-        shared.post(Msg::Done { tab, seq, page, dl, pixels, blocked });
+        shared.post(Msg::Done { tab, seq, page, dl, pixels, raw: bytes, blocked });
         Ok(())
     })();
     if let Err(e) = r {
@@ -1542,6 +1556,7 @@ impl App {
         t.page = None;
         t.dl = None;
         t.tex = HashMap::new();
+        t.pics = None;
         t.asleep = true;
     }
 
@@ -2167,12 +2182,17 @@ impl App {
                     t.dl = Some(dl);
                     t.own = false;
                     t.tex.clear();
+                    t.pics = None;
                     t.page = None;
                     let y = t.restore.take().unwrap_or(0.0);
                     t.scroll = y;
                     t.target = y;
                 }
-                Msg::Done { tab, seq, page, dl, pixels, blocked } => {
+                Msg::Pixels { tab, seq, id, px } => {
+                    self.got_pixels(tab, seq, id, px);
+                    self.render();
+                }
+                Msg::Done { tab, seq, page, dl, pixels, raw, blocked } => {
                     if let Some(t) = self.tabs.iter().find(|t| t.id == tab && t.seq == seq) {
                         places::visit(&t.url, &dl.title);
                     }
@@ -2207,6 +2227,7 @@ impl App {
                     let t = &mut self.tabs[i];
                     t.blocked = blocked;
                     t.tex = tex;
+                    t.pics = Some(pics::Pics::new(raw));
                     t.dl = Some(dl);
                     t.page = Some(page);
                     t.loading = false;
@@ -2846,6 +2867,9 @@ impl App {
             t.scroll = if d.abs() < 1.0 || !smooth { t.target } else { t.scroll + d * 0.45 };
         }
         self.place_views();
+        for i in [Some(self.cur), self.other_pane()].into_iter().flatten() {
+            self.feed_pics(i);
+        }
         let card = self.card_colour();
         self.panels.clear();
         self.hits.clear();
@@ -3020,7 +3044,7 @@ impl App {
                     }
                     if let Some(tex) = t.tex.get(&img) {
                         gpu.draw_image(tex, ox + r.x * k, r.y * k + oy, r.w * k, r.h * k, alpha as f32 / 255.0 * if dark { 0.85 } else { 1.0 }, radius * k, clipf(clip));
-                    } else if t.loading {
+                    } else if t.loading || t.pics.as_ref().is_some_and(|p| p.busy.contains(&img)) {
                         gpu.rect(ox + r.x * k, r.y * k + oy, r.w * k, r.h * k, [128, 128, 128, 24], radius * k, clipf(clip));
                     }
                 }
