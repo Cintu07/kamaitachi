@@ -510,6 +510,12 @@ mod tests {
     }
 
     #[test]
+    fn a_page_cannot_write_the_browsers_own_attributes() {
+        let d = parse("<input name=a \u{1}was=x>");
+        assert_eq!(d.attr(find(&d, "a"), was()), None);
+    }
+
+    #[test]
     fn multipart_bodies() {
         let mut d = parse("<form method=post enctype=multipart/form-data><input name='a\"b' value=1><input type=hidden name=c value='----kamaitachi'></form>");
         type_in(&mut d, "a\"b", "x y");

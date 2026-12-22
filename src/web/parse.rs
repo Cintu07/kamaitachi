@@ -107,6 +107,11 @@ pub fn parse(src: &str) -> Dom {
                     }
                 }
                 let a = atom(&an);
+                // names starting with \u{1} are the browser's own notes on an element (a
+                // control's first value, the files chosen for it); a page may not write one
+                if an.starts_with('\u{1}') {
+                    continue;
+                }
                 if !attrs.iter().any(|(k, _)| *k == a) {
                     attrs.push((a, val));
                 }
