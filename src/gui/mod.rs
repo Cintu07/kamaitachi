@@ -1057,10 +1057,10 @@ fn fetch_images(urls: &[String], page_host: &str) -> Vec<Option<Vec<u8>>> {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(u) = urls.get(i) else { break };
-                    if u.is_empty() || u.ends_with(".svg") || u.contains(".svg?") {
+                    if u.is_empty() {
                         continue;
                     }
-                    if let Ok(b) = load::fetch_bytes(u, "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8", page_host)
+                    if let Ok(b) = load::fetch_bytes(u, "image/avif,image/webp,image/png,image/svg+xml,image/jpeg,image/*;q=0.8", page_host)
                         && b.len() < 40 << 20
                     {
                         out.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(b);
