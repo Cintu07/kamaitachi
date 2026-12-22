@@ -55,9 +55,9 @@ It needs Windows 10 or 11 and Rust 1.88 or newer. The ad blocker, [omamori](http
 
 A page starts in the light engine. If the page is really a JavaScript application, kamaitachi reopens it in Chromium. It looks for pages with almost no text and no form, or a notice asking for JavaScript. That choice is remembered per site in `%APPDATA%\hayate\engines.txt`. A bot check opens in Chromium too, but only that once. The lite / full switch at the end of the address, or `Ctrl+Shift+E`, flips it by hand.
 
-The light engine has no JavaScript at all. It handles block, inline, float, flex, grid and table layout, CSS variables, `calc()` and media queries, and it decodes images at the size they are shown. Forms work, except for file uploads. It does not draw SVG yet.
+The light engine has no JavaScript at all. It handles block, inline, float, flex, grid and table layout, CSS variables, `calc()` and media queries, and it decodes images at the size they are shown, only once they come within two screens of what you are reading. Pages come gzip-compressed. Forms work, file uploads included, and SVG is drawn by Windows' own Direct2D, though text inside an SVG is not.
 
-Cookies are only kept for the site in the address bar, so one set by an image or a stylesheet from elsewhere is dropped. They are stored in `%APPDATA%\hayate\cookies`, encrypted with your Windows account, and Settings has a button that forgets them all. Chromium keeps its own, so signing in with one engine does not sign you in with the other.
+Cookies are only kept for the site in the address bar, so one set by an image or a stylesheet from elsewhere is dropped. They are stored in `%APPDATA%\hayate\cookies`, encrypted with your Windows account, and Settings has a button that forgets them all. Chromium keeps its own. When a site moves from the light engine to Chromium, its cookies go with it, so a sign-in carries over.
 
 Chromium starts with flags. Each one saved memory on a YouTube video page. Turning off the GPU process took the total from 631 MB to 412 MB, and V8's lite mode cut the page's renderer from 301 MB to 190 MB. Video then decodes on the CPU, which costs battery while it plays. Set `HAYATE_CHROMIUM_ARGS` to replace the flags.
 
