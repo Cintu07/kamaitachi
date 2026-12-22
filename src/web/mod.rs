@@ -14,6 +14,7 @@ pub mod parse;
 pub mod read;
 pub mod sites;
 pub mod style;
+pub mod svg;
 
 use std::sync::Arc;
 pub use style::Rgba;

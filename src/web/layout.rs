@@ -1283,6 +1283,13 @@ impl<'a> Layout<'a> {
                     Some((letters.map_or(150.0, |l| l * s.font_size * 0.52), lh))
                 }
             }
+            t::svg => {
+                let vb: Option<(f32, f32)> = self.dom.attr(n, crate::web::dom::atom("viewbox")).and_then(|v| {
+                    let n: Vec<f32> = v.split([' ', ',']).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect();
+                    (n.len() == 4 && n[2] > 0.0 && n[3] > 0.0).then(|| (n[2], n[3]))
+                });
+                Some(vb.unwrap_or((300.0, 150.0)))
+            }
             _ => None,
         };
         // a picture keeps its shape when one side changes; a control does not
@@ -1372,6 +1379,15 @@ impl<'a> Layout<'a> {
     fn replaced_content(&mut self, n: NodeId, s: &Style, r: Rect) {
         let tag = self.dom.tag(n);
         match tag {
+            t::svg => {
+                if r.w > 0.0
+                    && r.h > 0.0
+                    && let Some(m) = crate::web::svg::markup(self.dom, n, s.color)
+                {
+                    let id = self.img.id(&crate::web::svg::data_url(&m));
+                    self.out.items.push(Item::Image { r, img: id, alpha: 255, radius: 0.0, clip: 0 });
+                }
+            }
             t::img => {
                 if let Some(id) = self.img_id(n)
                     && r.w > 0.0
