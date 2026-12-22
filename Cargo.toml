@@ -25,6 +25,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1.0"
 # already linked by rustls; used directly for pkce sha-256 and randomness
 ring = "0.17"
+# gzip and deflate bodies: pages come over the wire at a sixth of their size
+miniz_oxide = "0.8"
 # the ad blocker, kept in its own repo so other programs can use it
 omamori = { git = "https://github.com/Cintu07/omamori", branch = "main" }
 

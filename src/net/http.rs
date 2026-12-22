@@ -14,7 +14,11 @@ pub fn write_request(out: &mut Vec<u8>, method: &str, host: &str, target: &[u8],
     if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("user-agent")) {
         out.extend_from_slice(b"User-Agent: hayate/0.1\r\n");
     }
-    out.extend_from_slice(b"Accept-Encoding: identity\r\nConnection: keep-alive\r\n");
+    // a caller that can read compressed bodies says so with its own Accept-Encoding
+    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("accept-encoding")) {
+        out.extend_from_slice(b"Accept-Encoding: identity\r\n");
+    }
+    out.extend_from_slice(b"Connection: keep-alive\r\n");
     if !body.is_empty() || method == "POST" || method == "PUT" {
         out.extend_from_slice(b"Content-Length: ");
         push_num(out, body.len() as u32);
@@ -78,8 +82,10 @@ pub struct Response {
     pub sse: bool,
     /// 0 unknown, 1 html, 2 plain text, 3 something else
     pub ctype: u8,
-    /// a compressed body we cannot read (we ask for identity)
+    /// the body is compressed (anything but identity)
     pub encoded: bool,
+    /// the Content-Encoding, lower case, when there is one
+    pub encoding: Vec<u8>,
     /// the Location header of a redirect
     pub location: Vec<u8>,
     /// each Set-Cookie header
@@ -115,6 +121,7 @@ impl Response {
             sse: false,
             ctype: 0,
             encoded: false,
+            encoding: Vec::new(),
             location: Vec::new(),
             cookies: Vec::new(),
             attachment: None,
@@ -188,6 +195,7 @@ impl Response {
             };
         } else if is("content-encoding") {
             self.encoded = !val.eq_ignore_ascii_case(b"identity");
+            self.encoding = val.trim_ascii().to_ascii_lowercase();
         } else if is("content-disposition") && contains_ci(val, b"attachment") {
             // filename="report.pdf", or filename*=UTF-8''report.pdf
             let name = val.windows(9).position(|w| w.eq_ignore_ascii_case(b"filename=")).map(|p| {
@@ -414,8 +422,75 @@ pub fn push_query(out: &mut Vec<u8>, s: &str) {
     }
 }
 
+/// The most a compressed body may grow to. A few kilobytes of gzip can stand for
+/// gigabytes, and a page that big is not one anyone reads.
+pub const LARGEST_DECODED: usize = 64 << 20;
+
+/// A body as it was before the server compressed it with `encoding` (gzip, x-gzip or
+/// deflate; identity and none are kept as they are).
+pub fn decode_body(encoding: &[u8], body: Vec<u8>) -> Result<Vec<u8>, String> {
+    use miniz_oxide::inflate::{decompress_to_vec_with_limit, decompress_to_vec_zlib_with_limit};
+    let too_big = |e: miniz_oxide::inflate::DecompressError| match e.status {
+        miniz_oxide::inflate::TINFLStatus::HasMoreOutput => "the page is larger than 64 MB unpacked".to_string(),
+        _ => "the compressed page is damaged".to_string(),
+    };
+    match encoding {
+        b"" | b"identity" => Ok(body),
+        b"gzip" | b"x-gzip" => decompress_to_vec_with_limit(gzip_member(&body)?, LARGEST_DECODED).map_err(too_big),
+        // "deflate" is meant to be zlib, but some servers send bare deflate
+        b"deflate" => decompress_to_vec_zlib_with_limit(&body, LARGEST_DECODED).or_else(|_| decompress_to_vec_with_limit(&body, LARGEST_DECODED)).map_err(too_big),
+        other => Err(format!("the page is packed as {}, which cannot be read", String::from_utf8_lossy(other))),
+    }
+}
+
+/// The deflate stream inside a gzip file, past its header (RFC 1952).
+fn gzip_member(b: &[u8]) -> Result<&[u8], String> {
+    let bad = || "the gzip header is damaged".to_string();
+    if b.len() < 18 || b[0] != 0x1f || b[1] != 0x8b || b[2] != 8 {
+        return Err(bad());
+    }
+    let flags = b[3];
+    let mut at = 10;
+    if flags & 4 != 0 {
+        let n = u16::from_le_bytes([*b.get(at).ok_or_else(bad)?, *b.get(at + 1).ok_or_else(bad)?]) as usize;
+        at += 2 + n;
+    }
+    // a file name, then a comment, each ending in a zero byte
+    for flag in [8, 16] {
+        if flags & flag != 0 {
+            at += b.get(at..).ok_or_else(bad)?.iter().position(|&c| c == 0).ok_or_else(bad)? + 1;
+        }
+    }
+    if flags & 2 != 0 {
+        at += 2;
+    }
+    b.get(at..b.len().saturating_sub(8)).ok_or_else(bad)
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn compressed_bodies_come_back_as_they_were() {
+        let page = b"<p>hello hello hello hello hello</p>".repeat(50);
+        let raw = miniz_oxide::deflate::compress_to_vec(&page, 6);
+        // a gzip file around it, with a file name in its header
+        let mut gz = vec![0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 3];
+        gz.extend_from_slice(b"page.html\0");
+        gz.extend_from_slice(&raw);
+        gz.extend_from_slice(&[0; 8]);
+        assert_eq!(decode_body(b"gzip", gz).unwrap(), page);
+        assert_eq!(decode_body(b"deflate", miniz_oxide::deflate::compress_to_vec_zlib(&page, 6)).unwrap(), page);
+        assert_eq!(decode_body(b"deflate", raw).unwrap(), page);
+        assert_eq!(decode_body(b"", page.clone()).unwrap(), page);
+        assert!(decode_body(b"br", vec![1, 2, 3]).is_err());
+        assert!(decode_body(b"gzip", vec![1, 2, 3]).is_err());
+        // a bomb: 100 MB of zeros packed small is refused, not unpacked
+        let bomb = miniz_oxide::deflate::compress_to_vec_zlib(&vec![0u8; 100 << 20], 9);
+        assert!(bomb.len() < 200_000);
+        assert!(decode_body(b"deflate", bomb).is_err());
+    }
+
     use super::*;
 
     fn parse(chunks: &[&[u8]]) -> (Response, Vec<u8>, usize) {

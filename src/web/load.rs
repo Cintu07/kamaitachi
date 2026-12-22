@@ -107,7 +107,7 @@ fn exchange(url: &Url, accept: &str, from: &str, page: bool, body: Option<&(Stri
         }
         let why = Purpose { from, page, post: body.is_some() };
         let cookie = cookies::header(&u.host, &u.path, why);
-        let mut headers: Vec<(&str, &[u8])> = vec![("Accept", accept.as_bytes()), ("Accept-Language", b"en-US,en;q=0.8"), ("User-Agent", UA.as_bytes())];
+        let mut headers: Vec<(&str, &[u8])> = vec![("Accept", accept.as_bytes()), ("Accept-Encoding", b"gzip, deflate"), ("Accept-Language", b"en-US,en;q=0.8"), ("User-Agent", UA.as_bytes())];
         if let Some(c) = &cookie {
             headers.push(("Cookie", c.as_bytes()));
         }
@@ -138,9 +138,7 @@ fn exchange(url: &Url, accept: &str, from: &str, page: bool, body: Option<&(Stri
             }
             continue;
         }
-        if resp.encoded {
-            return Err(format!("{} sent a compressed body", u.host));
-        }
+        let got = crate::net::http::decode_body(&resp.encoding, got).map_err(|e| format!("{}: {e}", u.host))?;
         if resp.status >= 400 && got.is_empty() {
             return Err(format!("{} answered {}", u.host, resp.status));
         }
