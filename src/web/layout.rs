@@ -1263,7 +1263,7 @@ impl<'a> Layout<'a> {
                 let ty = self.dom.attr(n, t::type_).unwrap_or("text").to_ascii_lowercase();
                 if matches!(ty.as_str(), "checkbox" | "radio") {
                     Some((13.0, 13.0))
-                } else if matches!(ty.as_str(), "submit" | "button" | "reset") || tag == t::select {
+                } else if matches!(ty.as_str(), "submit" | "button" | "reset" | "file") || tag == t::select {
                     // measured in the control's own font; a guess from the letter count
                     // cut labels short in wide fonts
                     let mut label = self.control_label(n);
@@ -1359,6 +1359,11 @@ impl<'a> Layout<'a> {
         match ty.as_str() {
             "submit" => self.dom.attr(n, t::value).unwrap_or("Submit").to_string(),
             "reset" => self.dom.attr(n, t::value).unwrap_or("Reset").to_string(),
+            "file" => match self.dom.attr(n, crate::web::form::chosen()) {
+                Some(c) => format!("\u{1F4CE} {c}"),
+                None if self.dom.attr(n, crate::web::dom::atom("multiple")).is_some() => "Choose files\u{2026}".into(),
+                None => "Choose a file\u{2026}".into(),
+            },
             _ => self.dom.attr(n, t::value).unwrap_or("").to_string(),
         }
     }

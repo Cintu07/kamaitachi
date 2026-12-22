@@ -61,6 +61,18 @@ impl App {
                 }
             }
             "type" => rest.chars().for_each(|c| self.type_char(c)),
+            // a file box given a file, as if picked: file NAME PATH
+            "file" => {
+                if let Some((name, path)) = rest.split_once(' ') {
+                    let node = self.tab().page.as_ref().and_then(|p| {
+                        let dom = &p.doc.dom;
+                        (0..dom.nodes.len() as u32).find(|&n| dom.attr(n, crate::web::dom::t::name) == Some(name))
+                    });
+                    if let Some(n) = node {
+                        self.set_files(n, vec![std::path::PathBuf::from(path)]);
+                    }
+                }
+            }
             // script in a Chromium page, as if clicked: to start a video, say
             "js" => {
                 if let Some(f) = &self.tab().full {

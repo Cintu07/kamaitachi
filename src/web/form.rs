@@ -324,7 +324,31 @@ pub struct Send {
 
 /// What pressing `button` (or Enter) sends, or None when the form goes nowhere. `doc` is
 /// the page's own address, where a form with no action goes.
+/// The name a file box shows: what was chosen, kept on it by the browser.
+pub fn chosen() -> u32 {
+    atom("\u{1}chosen")
+}
+
+/// A file to send: its name and what is in it.
+pub struct Upload {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+/// The files chosen for each file box, by node. The browser keeps these apart from the
+/// page, which never sees a path.
+pub type Files<'a> = &'a [(NodeId, Vec<Upload>)];
+
+/// What a file box sends without multipart: the names of its files, as browsers do.
+fn names_of(files: Files, n: NodeId) -> String {
+    files.iter().find(|f| f.0 == n).map(|f| f.1.iter().map(|u| u.name.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()
+}
+
 pub fn submit(dom: &Dom, form: NodeId, button: Option<NodeId>, doc: &Url, base: &Url) -> Option<Send> {
+    submit_files(dom, form, button, doc, base, &[])
+}
+
+pub fn submit_files(dom: &Dom, form: NodeId, button: Option<NodeId>, doc: &Url, base: &Url, files: Files) -> Option<Send> {
     let setting = |on_button: &str, on_form: &str| button.and_then(|b| dom.attr(b, atom(on_button))).or(dom.attr(form, atom(on_form))).unwrap_or("").trim();
     let method = setting("formmethod", "method").to_ascii_lowercase();
     if method == "dialog" {
@@ -332,22 +356,22 @@ pub fn submit(dom: &Dom, form: NodeId, button: Option<NodeId>, doc: &Url, base: 
     }
     let action = setting("formaction", "action");
     let mut url = if action.is_empty() { doc.clone() } else { base.join(action)? };
-    let fields = entries(dom, form, button);
+    let fields = entries(dom, form, button, files);
     if method != "post" {
         let path = url.path.split('?').next().unwrap_or("/").to_string();
         url.path = format!("{path}?{}", String::from_utf8_lossy(&urlencoded(&fields)));
         return Some(Send { url, body: None });
     }
     let body = match setting("formenctype", "enctype").to_ascii_lowercase().as_str() {
-        "multipart/form-data" => multipart(&fields),
-        "text/plain" => ("text/plain".to_string(), fields.iter().map(|(k, v)| format!("{k}={v}\r\n")).collect::<String>().into_bytes()),
+        "multipart/form-data" => multipart(&fields, dom, files),
+        "text/plain" => ("text/plain".to_string(), fields.iter().map(|(k, v)| format!("{}={v}\r\n", field_name(k).0)).collect::<String>().into_bytes()),
         _ => ("application/x-www-form-urlencoded".to_string(), urlencoded(&fields)),
     };
     Some(Send { url, body: Some(body) })
 }
 
 /// The names and values a form sends, in document order.
-fn entries(dom: &Dom, form: NodeId, button: Option<NodeId>) -> Vec<(String, String)> {
+fn entries(dom: &Dom, form: NodeId, button: Option<NodeId>, files: Files) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for n in controls_of(dom, form) {
         let Some(c) = control(dom, n) else { continue };
@@ -371,10 +395,20 @@ fn entries(dom: &Dom, form: NodeId, button: Option<NodeId>) -> Vec<(String, Stri
             Control::Select => out.extend(options(dom, n).into_iter().filter(|o| o.selected && !o.disabled).map(|o| (name.to_string(), o.value))),
             Control::Area => out.push((name.into(), value(dom, n).replace('\n', "\r\n"))),
             Control::Hidden if name == "_charset_" => out.push((name.into(), "UTF-8".into())),
+            // a file box sends its files' names; multipart puts the files in their place
+            Control::File => out.push((format!("\u{1}{n}\u{1}{name}"), names_of(files, n))),
             _ => out.push((name.into(), value(dom, n))),
         }
     }
     out
+}
+
+/// A field's name, and the file box it came from if it is one.
+fn field_name(k: &str) -> (&str, Option<NodeId>) {
+    match k.strip_prefix('\u{1}').and_then(|r| r.split_once('\u{1}')) {
+        Some((n, name)) => (name, n.parse().ok()),
+        None => (k, None),
+    }
 }
 
 fn urlencoded(fields: &[(String, String)]) -> Vec<u8> {
@@ -392,26 +426,66 @@ fn urlencoded(fields: &[(String, String)]) -> Vec<u8> {
         if !out.is_empty() {
             out.push(b'&');
         }
-        put(&mut out, k);
+        put(&mut out, field_name(k).0);
         out.push(b'=');
         put(&mut out, v);
     }
     out
 }
 
-fn multipart(fields: &[(String, String)]) -> (String, Vec<u8>) {
-    // the boundary must not appear in any value, so it grows until it does not
+fn multipart(fields: &[(String, String)], dom: &Dom, files: Files) -> (String, Vec<u8>) {
+    let _ = dom;
+    let quote = |s: &str| s.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A");
+    // the boundary must not appear in any value or file, so it grows until it does not
     let mut mark = String::from("----kamaitachi");
-    while fields.iter().any(|(k, v)| k.contains(&mark) || v.contains(&mark)) {
+    let in_file = |m: &str| files.iter().flat_map(|f| &f.1).any(|u| u.bytes.windows(m.len()).any(|w| w == m.as_bytes()));
+    while fields.iter().any(|(k, v)| k.contains(&mark) || v.contains(&mark)) || in_file(&mark) {
         mark.push('7');
     }
-    let mut out = String::new();
+    let mut out: Vec<u8> = Vec::new();
     for (k, v) in fields {
-        let k = k.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A");
-        out.push_str(&format!("--{mark}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n"));
+        let (name, from) = field_name(k);
+        let name = quote(name);
+        match from {
+            Some(n) => {
+                let chosen = files.iter().find(|f| f.0 == n).map(|f| f.1.as_slice()).unwrap_or(&[]);
+                // a box with nothing chosen still sends one empty part, as browsers do
+                let none = [Upload { name: String::new(), bytes: Vec::new() }];
+                for u in if chosen.is_empty() { &none[..] } else { chosen } {
+                    out.extend_from_slice(format!("--{mark}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n", quote(&u.name), kind_of(&u.name)).as_bytes());
+                    out.extend_from_slice(&u.bytes);
+                    out.extend_from_slice(b"\r\n");
+                }
+            }
+            None => out.extend_from_slice(format!("--{mark}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{v}\r\n").as_bytes()),
+        }
     }
-    out.push_str(&format!("--{mark}--\r\n"));
-    (format!("multipart/form-data; boundary={mark}"), out.into_bytes())
+    out.extend_from_slice(format!("--{mark}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={mark}"), out)
+}
+
+/// A file's content type, from its extension.
+fn kind_of(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|x| x.1.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        "mp4" => "video/mp4",
+        "mp3" => "audio/mpeg",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        _ => "application/octet-stream",
+    }
 }
 
 #[cfg(test)]
@@ -510,9 +584,31 @@ mod tests {
     }
 
     #[test]
+    fn files_go_in_multipart_and_their_names_elsewhere() {
+        let html = "<form method=post enctype=multipart/form-data><input name=note value=hi><input type=file name=pic><input type=file name=none></form>";
+        let d = parse(html);
+        let pic = find(&d, "pic");
+        let files = [(pic, vec![Upload { name: "cat.png".into(), bytes: b"\x89PNG data".to_vec() }])];
+        let doc = Url::parse("https://site.com/up").unwrap();
+        let out = submit_files(&d, d.find(t::form).unwrap(), None, &doc, &doc, &files).unwrap();
+        let body = out.body.unwrap().1;
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("name=\"pic\"; filename=\"cat.png\"\r\nContent-Type: image/png\r\n\r\n\u{fffd}PNG data\r\n"), "{text}");
+        assert!(text.contains("name=\"none\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n"), "{text}");
+        assert!(!text.contains('\u{1}'), "the browser's own field names leaked: {text}");
+        // without multipart only the name goes
+        let d = parse("<form method=post><input type=file name=pic></form>");
+        let files = [(find(&d, "pic"), vec![Upload { name: "cat.png".into(), bytes: b"secret".to_vec() }])];
+        let out = submit_files(&d, d.find(t::form).unwrap(), None, &doc, &doc, &files).unwrap();
+        assert_eq!(out.body.unwrap().1, b"pic=cat.png");
+    }
+
+    #[test]
     fn a_page_cannot_write_the_browsers_own_attributes() {
-        let d = parse("<input name=a \u{1}was=x>");
-        assert_eq!(d.attr(find(&d, "a"), was()), None);
+        let d = parse("<input name=a \u{1}was=x \u{1}chosen=y>");
+        let n = find(&d, "a");
+        assert_eq!(d.attr(n, was()), None);
+        assert_eq!(d.attr(n, chosen()), None);
     }
 
     #[test]

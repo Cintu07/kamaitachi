@@ -491,7 +491,12 @@ impl App {
                 }
             }
             Control::Button => self.say("that button needs the full engine: ctrl+shift+e"),
-            Control::File => self.say("sending files needs the full engine: ctrl+shift+e"),
+            Control::File => {
+                let many = dom.attr(node, crate::web::dom::atom("multiple")).is_some();
+                if let Some(paths) = super::upload::choose(self.hwnd, many) {
+                    self.set_files(node, paths);
+                }
+            }
             Control::Text | Control::Password => {
                 self.focus_node(node);
                 self.offer_accounts(node);
@@ -546,7 +551,11 @@ impl App {
             self.focus_node(node);
             return self.show_box(node);
         }
-        let Some(out) = form::submit(&doc.dom, f, button, &doc.url, &doc.base) else { return };
+        let files = match super::upload::read(&page.files) {
+            Ok(f) => f,
+            Err(e) => return self.say(&e),
+        };
+        let Some(out) = form::submit_files(&doc.dom, f, button, &doc.url, &doc.base, &files) else { return };
         let from = doc.url.host.clone();
         let c = self.cur;
         self.focus = None;

@@ -32,6 +32,7 @@ mod switcher;
 mod sync;
 mod split;
 mod tabs;
+mod upload;
 mod welcome;
 mod window;
 pub mod full;
@@ -84,6 +85,8 @@ pub struct Page {
     doc: load::Doc,
     styles: Styles,
     images: Images,
+    /// the files chosen for each file box, by node; the page never sees these
+    files: Vec<(u32, Vec<std::path::PathBuf>)>,
 }
 
 enum Msg {
@@ -987,7 +990,11 @@ fn load_page(req: load::Request, vw: f32, vh: f32, dpr: f32, tab: u64, seq: u64,
         let check = url != START && load::bot_check(&doc, &dl);
         // a page you hid most of is not a page that needs JavaScript
         let trimmed = crate::web::hide::count(&doc.url.host) > 0;
-        if check || (url != START && !trimmed && load::needs_js(&doc, &dl)) {
+        // the answer to a form stays here: Chromium cannot be handed it, and would only ask
+        // for the page again without the form, losing what was sent. A form that sent you
+        // on to another address left an ordinary page, which Chromium can open.
+        let answer = req.body.is_some() && doc.url.full() == req.url.full();
+        if !answer && (check || (url != START && !trimmed && load::needs_js(&doc, &dl))) {
             shared.post(Msg::NeedsJs { tab, seq, url: final_url, learn: !check });
             return Ok(());
         }
@@ -1031,7 +1038,7 @@ fn load_page(req: load::Request, vw: f32, vh: f32, dpr: f32, tab: u64, seq: u64,
         }
         let jobs: Vec<(u32, (f32, f32))> = want.into_iter().filter(|(id, _)| bytes.get(*id as usize).is_some_and(|b| b.is_some())).collect();
         let pixels = decode_images(&jobs, &bytes, dpr);
-        let page = Box::new(Page { doc, styles, images });
+        let page = Box::new(Page { doc, styles, images, files: Vec::new() });
         drop(bytes);
         shared.post(Msg::Done { tab, seq, page, dl, pixels, blocked });
         Ok(())
@@ -1353,7 +1360,7 @@ impl App {
         t.dl = Some(dl);
         t.own = true;
         // kept, so its boxes and lists work and it is laid out again when the window changes
-        t.page = Some(Box::new(Page { doc, styles, images }));
+        t.page = Some(Box::new(Page { doc, styles, images, files: Vec::new() }));
         t.vw = vw;
         t.loading = false;
         t.scroll = 0.0;

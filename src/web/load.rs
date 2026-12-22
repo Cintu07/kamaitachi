@@ -432,8 +432,10 @@ pub fn needs_js(doc: &Doc, dl: &super::DisplayList) -> bool {
     let nos = nos.to_lowercase();
     let warns = nos.contains("javascript") && ["enable", "required", "disabled", "turn on", "needs", "requires", "please"].iter().any(|w| nos.contains(w));
     let glyphs = dl.glyphs.len();
-    // a sign-in page can be a few words and two boxes, and works without its scripts
-    let form = dl.fields.iter().any(|f| super::form::control(dom, f.node).is_some_and(|c| c.typed()) && super::form::owner(dom, f.node).is_some());
+    // a sign-in page can be a few words and two boxes, and works without its scripts; so
+    // can a page that only asks for a file, or for a choice from a list
+    let fills = |c: super::form::Control| c.typed() || matches!(c, super::form::Control::File | super::form::Control::Select);
+    let form = dl.fields.iter().any(|f| super::form::control(dom, f.node).is_some_and(fills) && super::form::owner(dom, f.node).is_some());
     (scripts > 0 && glyphs < 250 && !form) || (warns && glyphs < 4000)
 }
 
