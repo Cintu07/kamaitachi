@@ -8,3 +8,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       # the budget tests measure the optimized build, so tests run in release
       - run: cargo test --release
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kamaitachi
+          path: target/release/kamaitachi.exe
+          retention-days: 7
+          if-no-files-found: error
