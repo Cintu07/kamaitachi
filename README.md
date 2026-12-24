@@ -134,4 +134,4 @@ This repo started as hayate, a terminal client for X and YouTube that also talks
 
 ## license
 
-MIT. The fonts in `assets/fonts` are Computer Modern Unicode, Inter and Cinzel, all under the SIL Open Font License; each licence is in the same folder. Filter lists and wallpapers are downloaded when the browser runs, so neither is part of this repo.
+MIT. The fonts in `assets/fonts` are Computer Modern Unicode, Inter and Cinzel, all under the SIL Open Font License; each licence is in the same folder. The list of endings many sites share, in `data/suffixes.bin`, is made from the [Public Suffix List](https://publicsuffix.org), under the MPL 2.0. Filter lists and wallpapers are downloaded when the browser runs, so neither is part of this repo.

@@ -5,7 +5,7 @@
 //! A cookie here is kept only when the rules of RFC 6265bis let it in. The light engine
 //! runs no scripts and speaks only https, so HttpOnly and Secure hold without any work.
 
-use crate::web::block::site;
+use super::suffix::{shared, site};
 use std::sync::{Mutex, OnceLock};
 
 const MAX_BYTES: usize = 4096;
@@ -13,16 +13,6 @@ const MAX_PER_SITE: usize = 120;
 const MAX_TOTAL: usize = 2000;
 /// Nothing is kept longer than 400 days, as in Chrome and Firefox.
 const MAX_AGE: u64 = 400 * 86_400;
-
-/// Endings that many owners share. A cookie for the whole of one would be read by all of
-/// them, so a Domain naming one of these is refused. The full public suffix list is
-/// 200 KB; these are the shared hosts people sign in to, and the two-part country endings
-/// are covered by [`site`].
-const SHARED: &[&str] = &[
-    "github.io", "gitlab.io", "pages.dev", "workers.dev", "netlify.app", "vercel.app", "herokuapp.com", "appspot.com", "web.app", "firebaseapp.com", "blogspot.com", "azurewebsites.net",
-    "cloudfront.net", "amazonaws.com", "fly.dev", "onrender.com", "glitch.me", "repl.co", "replit.app", "ngrok.io", "ngrok-free.app", "wordpress.com", "tumblr.com", "myshopify.com",
-    "surge.sh", "deno.dev", "r2.dev", "streamlit.app", "hf.space", "neocities.org", "codeberg.page", "sourceforge.io", "readthedocs.io",
-];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SameSite {
@@ -249,7 +239,8 @@ impl Jar {
             let f: Vec<&str> = l.splitn(7, '\t').collect();
             let [host, only, path, same, until, name, value] = f[..] else { continue };
             let until = until.parse().unwrap_or(0);
-            if until <= now {
+            // one kept for an ending that has since turned out to be shared goes too
+            if until <= now || (only != "=" && shared(host)) {
                 continue;
             }
             let same = match same {
@@ -303,11 +294,11 @@ fn parse(line: &str, host: &str, path: &str, now: u64) -> Option<Cookie> {
                     continue;
                 }
                 // a site may widen a cookie to its own site, and no further
-                let d_is_shared = !d.contains('.') || SHARED.contains(&d.as_str()) || site(&d).len() > d.len() || (d != host && site(host).len() > d.len());
-                if !under(host, &d) || (d_is_shared && d != host) {
+                let everyones = shared(&d);
+                if !under(host, &d) || (everyones && d != host) {
                     return None;
                 }
-                c.host_only = d_is_shared;
+                c.host_only = everyones;
                 c.host = d;
             }
             "path" if v.starts_with('/') => {
@@ -436,10 +427,16 @@ mod tests {
         let mut j = jar(&["a=1; Domain=.example.co.uk; Path=/"], "www.example.co.uk", "/");
         assert!(j.header("shop.example.co.uk", "/", TYPED, NOW).is_some());
         assert!(j.header("notexample.co.uk", "/", TYPED, NOW).is_none());
-        for (d, host) in [("co.uk", "a.co.uk"), ("com", "a.com"), ("github.io", "me.github.io"), ("other.com", "a.com"), ("workers.dev", "a.b.workers.dev")] {
+        for (d, host) in [("co.uk", "a.co.uk"), ("com", "a.com"), ("github.io", "me.github.io"), ("other.com", "a.com"), ("workers.dev", "a.b.workers.dev"), ("k12.ca.us", "school.k12.ca.us"), ("web.id", "a.web.id"), ("1.1.1", "10.1.1.1")] {
             let j = jar(&[&format!("x=1; Domain={d}; Path=/")], host, "/");
             assert!(j.all.is_empty(), "{host} set a cookie for {d}");
         }
+        // the owner of a shared ending may have a page there, with cookies of its own
+        let mut j = jar(&["x=1; Domain=github.io; Path=/"], "github.io", "/");
+        assert!(j.header("github.io", "/", TYPED, NOW).is_some() && j.header("me.github.io", "/", TYPED, NOW).is_none());
+        // two people on one shared host are two sites
+        let mut j = jar(&["s=1; Path=/; SameSite=Strict"], "me.github.io", "/");
+        assert!(j.header("me.github.io", "/", visit("you.github.io"), NOW).is_none());
     }
 
     #[test]
@@ -491,6 +488,9 @@ mod tests {
         let mut back = Jar::default();
         back.read(&text, NOW);
         assert_eq!(back.all, j.all[1..]);
+        let mut wide = Jar::default();
+        wide.read("web.id\t.\t/\ts\t1800001000\ta\tb\n", NOW);
+        assert!(wide.all.is_empty(), "written before the list knew better");
         let mut late = Jar::default();
         late.read(&text, NOW + 2000);
         assert!(late.all.is_empty());

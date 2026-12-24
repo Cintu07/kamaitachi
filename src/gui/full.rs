@@ -632,7 +632,7 @@ pub fn storage_sites() -> Vec<String> {
 
 /// The site a cookie's domain belongs to, the way the light engine's jar counts them.
 fn cookie_site(domain: &str) -> String {
-    crate::web::block::site(domain.trim_start_matches('.')).to_string()
+    crate::net::suffix::site(domain.trim_start_matches('.')).to_string()
 }
 
 fn run_ext(p: ICoreWebView2Profile7, wv: ICoreWebView2, mut jobs: Vec<ExtJob>) {

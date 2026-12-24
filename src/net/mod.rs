@@ -7,6 +7,7 @@ pub mod conn;
 pub mod cookies;
 pub mod http;
 pub mod sse;
+pub mod suffix;
 #[cfg(windows)]
 mod thread;
 
