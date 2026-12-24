@@ -612,6 +612,10 @@ impl<'a> Layout<'a> {
 
     fn reserve_deco(&mut self, n: NodeId, s: &Style) -> Deco {
         let mut d = Deco::default();
+        if !s.visible {
+            // it keeps its place on the page and draws nothing there
+            return d;
+        }
         let z = Rect::default();
         if s.bg[3] > 0 && n != self.canvas && !s.masked {
             d.bg = Some(self.out.items.len());
@@ -2864,6 +2868,14 @@ pub mod tests {
         let rows: Vec<Rect> = dl.boxes.iter().filter(|(n, _)| dom.tag(*n) == t::tr).map(|b| b.1).collect();
         assert_eq!(rows.len(), 2);
         assert!(rows[1].y >= cells[0].y + cells[0].h && rows[1].contains(rows[1].x + 1.0, rows[1].y + 1.0));
+    }
+
+    #[test]
+    fn an_invisible_box_draws_no_background() {
+        let css = ".veil{visibility:hidden;position:fixed;top:0;bottom:0;width:100%;background:#010203;border:2px solid #040506}";
+        let dl = render("<p>news</p><div class=veil>menu</div>", css, 400.0);
+        assert!(rects(&dl, [1, 2, 3, 255]).is_empty());
+        assert!(rects(&dl, [4, 5, 6, 255]).is_empty());
     }
 
     #[test]
