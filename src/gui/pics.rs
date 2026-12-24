@@ -37,6 +37,21 @@ impl Pics {
         Pics { raw: raw.into_iter().map(|b| b.map(Arc::from)).collect(), ..Default::default() }
     }
 
+    /// Laying a page out again can draw an inline SVG at a size it did not have before,
+    /// which is a new picture. Those hold all there is to them, so nothing is fetched.
+    fn take_inline(&mut self, images: &Images) {
+        for u in images.urls.iter().skip(self.raw.len()) {
+            let own = u.strip_prefix("data:image/svg+xml,").map(|m| Arc::from(crate::url::percent_decode(m).into_bytes()));
+            self.raw.push(own);
+            self.sig = (0, 0);
+        }
+    }
+
+    /// The page was laid out again, so every picture may have moved.
+    pub fn moved(&mut self) {
+        self.sig = (0, 0);
+    }
+
     /// Takes the pictures' places from a display list that changed.
     fn take_spots(&mut self, dl: &DisplayList) {
         let sig = (dl.items.len(), dl.height as u32);
@@ -82,8 +97,11 @@ impl App {
         let (vh, k) = (self.view_h(), self.k());
         let t = &mut self.tabs[i];
         let (Some(dl), Some(pics)) = (t.dl.as_ref(), t.pics.as_mut()) else { return };
-        if t.full_mode || pics.raw.is_empty() {
+        if t.full_mode {
             return;
+        }
+        if let Some(p) = &t.page {
+            pics.take_inline(&p.images);
         }
         pics.take_spots(dl);
         let near = pics.between(t.scroll - NEAR * vh, t.scroll + (1.0 + NEAR) * vh);

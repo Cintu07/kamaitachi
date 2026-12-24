@@ -167,6 +167,7 @@ pub struct Layout<'a> {
     canvas: NodeId,
     root: NodeId,
     depth: u32,
+    svg: crate::web::svg::Shared,
 }
 
 /// Lays out a document for a viewport `vw` css px wide.
@@ -184,7 +185,7 @@ pub fn layout_boxes(dom: &Dom, st: &Styles, text: &mut dyn TextEngine, img: &mut
 #[allow(clippy::too_many_arguments)]
 fn run(dom: &Dom, st: &Styles, text: &mut dyn TextEngine, img: &mut Images, base: &Url, vw: f32, vh: f32, record: bool) -> DisplayList {
     let html = dom.find(t::html).unwrap_or(0);
-    let mut lx = Layout { record, dom, st, text, out: DisplayList::new(), img, base, vw, vh, abs: vec![Vec::new()], intr: HashMap::new(), blockish: HashMap::new(), canvas: NONE, root: html, depth: 0 };
+    let mut lx = Layout { record, dom, st, text, out: DisplayList::new(), img, base, vw, vh, abs: vec![Vec::new()], intr: HashMap::new(), blockish: HashMap::new(), canvas: NONE, root: html, depth: 0, svg: Default::default() };
     let body = dom.find(t::body).unwrap_or(NONE);
     let hs = lx.style(html);
     if hs.bg[3] > 0 {
@@ -1382,7 +1383,7 @@ impl<'a> Layout<'a> {
             t::svg => {
                 if r.w > 0.0
                     && r.h > 0.0
-                    && let Some(m) = crate::web::svg::markup(self.dom, n, s.color)
+                    && let Some(m) = crate::web::svg::markup(self.dom, n, s.color, (r.w, r.h), &mut self.svg)
                 {
                     let id = self.img.id(&crate::web::svg::data_url(&m));
                     self.out.items.push(Item::Image { r, img: id, alpha: 255, radius: 0.0, clip: 0 });

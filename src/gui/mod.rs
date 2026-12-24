@@ -2332,6 +2332,9 @@ impl App {
         t.target = t.scroll;
         t.dl = Some(dl);
         t.vw = vw;
+        if let Some(p) = t.pics.as_mut() {
+            p.moved();
+        }
         // the matches moved with the text
         if self.find.is_some() {
             self.open_find();
