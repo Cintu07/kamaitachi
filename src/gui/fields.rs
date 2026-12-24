@@ -13,7 +13,7 @@ use crate::web::Field;
 
 /// The control in use.
 pub(super) struct Focus {
-    tab: u64,
+    pub(super) tab: u64,
     node: u32,
     edit: Edit,
     typed: bool,
@@ -415,10 +415,10 @@ impl App {
     pub(super) fn keep_value(&mut self) {
         let Some((node, text)) = self.focused_here().map(|f| (f.node, f.edit.text())) else { return };
         let Some(page) = self.tab_mut().page.as_mut() else { return };
-        let dom = &mut page.doc.dom;
-        if dom.attr(node, crate::web::dom::atom("readonly")).is_none() {
-            return form::set_value(dom, node, &text);
+        if page.doc.dom.attr(node, crate::web::dom::atom("readonly")).is_none() {
+            return form::set_value(page.dom_mut(), node, &text);
         }
+        let dom = &page.doc.dom;
         let old = form::value(dom, node);
         if old != text
             && let Some(f) = self.focus.as_mut()
@@ -463,14 +463,23 @@ impl App {
 
     // ---- doing things ----
 
+    /// Changes the document of the page in front.
+    fn change(&mut self, f: impl FnOnce(&mut crate::web::dom::Dom)) {
+        if let Some(page) = self.tab_mut().page.as_mut() {
+            f(page.dom_mut());
+        }
+    }
+
     /// Uses a control the way a click on it does.
     fn activate(&mut self, node: u32) {
-        let Some(page) = self.tab_mut().page.as_mut() else { return };
-        let dom = &mut page.doc.dom;
+        let Some(page) = self.tab().page.as_ref() else { return };
+        let dom = &page.doc.dom;
         let Some(c) = form::control(dom, node).filter(|_| form::enabled(dom, node)) else { return };
+        let owner = form::owner(dom, node);
+        let many = dom.attr(node, crate::web::dom::atom("multiple")).is_some();
         match c {
             Control::Check | Control::Radio => {
-                form::toggle(dom, node);
+                self.change(|dom| form::toggle(dom, node));
                 self.focus_node(node);
                 self.restyle();
             }
@@ -479,20 +488,19 @@ impl App {
                 self.open_menu(node);
             }
             Control::Submit => {
-                if let Some(f) = form::owner(dom, node) {
+                if let Some(f) = owner {
                     self.send(f, Some(node));
                 }
             }
             Control::Reset => {
-                if let Some(f) = form::owner(dom, node) {
-                    form::reset(dom, f);
+                if let Some(f) = owner {
+                    self.change(|dom| form::reset(dom, f));
                     self.blur();
                     self.restyle();
                 }
             }
             Control::Button => self.say("that button needs the full engine: ctrl+shift+e"),
             Control::File => {
-                let many = dom.attr(node, crate::web::dom::atom("multiple")).is_some();
                 if let Some(paths) = super::upload::choose(self.hwnd, many) {
                     self.set_files(node, paths);
                 }
@@ -510,8 +518,8 @@ impl App {
     pub(super) fn press(&mut self, address: &str) {
         use crate::web::dom::t;
         let Some(node) = address.strip_prefix(PRESS).and_then(|n| n.parse::<u32>().ok()) else { return };
-        let Some(page) = self.tab_mut().page.as_mut() else { return };
-        let dom = &mut page.doc.dom;
+        let Some(page) = self.tab().page.as_ref() else { return };
+        let dom = &page.doc.dom;
         match dom.tag(node) {
             t::label => {
                 if let Some(c) = form::labelled(dom, node) {
@@ -520,11 +528,7 @@ impl App {
             }
             t::summary => {
                 let d = dom.parent(node);
-                if dom.attr(d, t::open).is_some() {
-                    dom.remove_attr(d, t::open);
-                } else {
-                    dom.set_attr(d, t::open, "");
-                }
+                self.change(|dom| if dom.attr(d, t::open).is_some() { dom.remove_attr(d, t::open) } else { dom.set_attr(d, t::open, "") });
                 self.restyle();
             }
             _ => self.activate(node),
@@ -579,8 +583,9 @@ impl App {
         let c = self.cur;
         let t = &mut self.tabs[c];
         let Some(page) = t.page.as_mut() else { return };
-        page.styles = Cascade { dom: &page.doc.dom, sheets: &page.doc.sheets, vw, vh }.run();
-        let dl = layout::layout(&page.doc.dom, &page.styles, &mut self.dw, &mut page.images, &page.doc.base, vw, vh);
+        page.styles = Arc::new(Cascade { dom: &page.doc.dom, sheets: &page.doc.sheets, vw, vh }.run());
+        page.touched = true;
+        let dl = page.lay_out(&mut self.dw, vw, vh);
         t.dl = Some(dl);
         t.vw = vw;
         let max = self.max_scroll();
@@ -696,7 +701,7 @@ impl App {
         }
         let auto = {
             let Some(page) = self.tab_mut().page.as_mut() else { return };
-            form::choose(&mut page.doc.dom, m.node, c.node);
+            form::choose(page.dom_mut(), m.node, c.node);
             let dom = &page.doc.dom;
             let ours = page.doc.url.host == "kamaitachi.local";
             form::owner(dom, m.node).filter(|&f| ours && dom.attr(f, crate::web::dom::atom("data-auto")).is_some())

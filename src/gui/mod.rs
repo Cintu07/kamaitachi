@@ -83,16 +83,46 @@ const ICON_FONT: &str = "Segoe Fluent Icons, Segoe MDL2 Assets";
 const START_HTML: &str = include_str!("start.html");
 
 pub struct Page {
-    doc: load::Doc,
-    styles: Styles,
+    /// shared with the thread that fetches the page's pictures until those are in
+    doc: Arc<load::Doc>,
+    styles: Arc<Styles>,
     images: Images,
     /// the files chosen for each file box, by node; the page never sees these
     files: Vec<(u32, Vec<std::path::PathBuf>)>,
+    /// changed or laid out again since it came, so a layout of it as it came is stale
+    touched: bool,
+}
+
+impl Page {
+    fn new(doc: load::Doc, styles: Styles, images: Images) -> Page {
+        Page { doc: Arc::new(doc), styles: Arc::new(styles), images, files: Vec::new(), touched: false }
+    }
+
+    /// The document, to change it. While the pictures are still on their way this is a
+    /// copy of its own, and the thread fetching them keeps the page as it came.
+    fn dom_mut(&mut self) -> &mut crate::web::dom::Dom {
+        self.touched = true;
+        &mut Arc::make_mut(&mut self.doc).dom
+    }
+
+    fn lay_out(&mut self, text: &mut dyn TextEngine, vw: f32, vh: f32) -> DisplayList {
+        layout::layout(&self.doc.dom, &self.styles, text, &mut self.images, &self.doc.base, vw, vh)
+    }
+
+    /// The pictures are in, with their sizes in `images`, and `dl` is the page as it came
+    /// laid out around them. One that was typed in since then is laid out again, so what
+    /// was typed stays.
+    fn settle(&mut self, images: Images, dl: DisplayList, text: &mut dyn TextEngine, vw: f32, vh: f32) -> DisplayList {
+        self.images = images;
+        if std::mem::take(&mut self.touched) { self.lay_out(text, vw, vh) } else { dl }
+    }
 }
 
 enum Msg {
-    Preview { tab: u64, seq: u64, dl: DisplayList, url: String },
-    Done { tab: u64, seq: u64, page: Box<Page>, dl: DisplayList, pixels: Vec<(u32, u32, u32, Vec<u8>)>, raw: Vec<Option<Vec<u8>>>, blocked: u32 },
+    /// the page, ready to read and to type in; its pictures are still to come
+    Preview { tab: u64, seq: u64, page: Box<Page>, dl: DisplayList, url: String },
+    /// the pictures of a page already shown
+    Done { tab: u64, seq: u64, images: Images, dl: DisplayList, pixels: Vec<(u32, u32, u32, Vec<u8>)>, raw: Vec<Option<Vec<u8>>>, blocked: u32 },
     /// a picture decoded as it came near the screen
     Pixels { tab: u64, seq: u64, id: u32, px: Option<(u32, u32, Vec<u8>)> },
     Fail { tab: u64, seq: u64, err: String, url: String },
@@ -1004,7 +1034,9 @@ fn load_page(req: load::Request, vw: f32, vh: f32, dpr: f32, tab: u64, seq: u64,
             shared.post(Msg::NeedsJs { tab, seq, url: final_url, learn: !check });
             return Ok(());
         }
-        shared.post(Msg::Preview { tab, seq, dl: dl.clone(), url: final_url });
+        let page = Box::new(Page::new(doc, styles, images.clone()));
+        let (doc, styles) = (page.doc.clone(), page.styles.clone());
+        shared.post(Msg::Preview { tab, seq, page, dl: dl.clone(), url: final_url });
         // images: fetch in parallel, read their sizes, lay out again
         let urls: Vec<String> = images.urls.iter().take(400).cloned().collect();
         let mut blocked = doc.blocked;
@@ -1053,8 +1085,9 @@ fn load_page(req: load::Request, vw: f32, vh: f32, dpr: f32, tab: u64, seq: u64,
         }
         let jobs: Vec<(u32, (f32, f32))> = want.into_iter().filter(|(id, _)| first.contains(id) && bytes.get(*id as usize).is_some_and(|b| b.is_some())).collect();
         let pixels = decode_images(&jobs, &bytes, dpr);
-        let page = Box::new(Page { doc, styles, images, files: Vec::new() });
-        shared.post(Msg::Done { tab, seq, page, dl, pixels, raw: bytes, blocked });
+        // the window has the page to itself again once these are gone
+        drop((doc, styles));
+        shared.post(Msg::Done { tab, seq, images, dl, pixels, raw: bytes, blocked });
         Ok(())
     })();
     if let Err(e) = r {
@@ -1374,7 +1407,7 @@ impl App {
         t.dl = Some(dl);
         t.own = true;
         // kept, so its boxes and lists work and it is laid out again when the window changes
-        t.page = Some(Box::new(Page { doc, styles, images, files: Vec::new() }));
+        t.page = Some(Box::new(Page::new(doc, styles, images)));
         t.vw = vw;
         t.loading = false;
         t.scroll = 0.0;
@@ -2175,27 +2208,41 @@ impl App {
         let msgs = std::mem::take(&mut *self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner()));
         for m in msgs {
             match m {
-                Msg::Preview { tab, seq, dl, url } => {
-                    let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab && t.seq == seq) else { continue };
+                Msg::Preview { tab, seq, page, dl, url } => {
+                    let Some(i) = self.tabs.iter().position(|t| t.id == tab && t.seq == seq) else { continue };
+                    places::visit(&url, &dl.title);
+                    // a box in use was on the page that was here before
+                    if self.focus.as_ref().is_some_and(|f| f.tab == tab) {
+                        self.focus = None;
+                        self.menu = None;
+                        self.accounts = None;
+                    }
+                    let t = &mut self.tabs[i];
                     t.title = if dl.title.is_empty() { url.trim_start_matches("https://").to_string() } else { dl.title.clone() };
                     t.url = url;
                     t.dl = Some(dl);
                     t.own = false;
                     t.tex.clear();
                     t.pics = None;
-                    t.page = None;
+                    t.page = Some(page);
                     let y = t.restore.take().unwrap_or(0.0);
                     t.scroll = y;
                     t.target = y;
+                    if i == self.cur {
+                        self.autofocus();
+                    }
+                    // a step for a page still loading does not wait for the pictures
+                    if let Some((_, n)) = &mut self.shot
+                        && self.steps.first().is_some_and(|s| s.starts_with("soon "))
+                    {
+                        *n = 1;
+                    }
                 }
                 Msg::Pixels { tab, seq, id, px } => {
                     self.got_pixels(tab, seq, id, px);
                     self.render();
                 }
-                Msg::Done { tab, seq, page, dl, pixels, raw, blocked } => {
-                    if let Some(t) = self.tabs.iter().find(|t| t.id == tab && t.seq == seq) {
-                        places::visit(&t.url, &dl.title);
-                    }
+                Msg::Done { tab, seq, images, dl, pixels, raw, blocked } => {
                     let Some(i) = self.tabs.iter().position(|t| t.id == tab && t.seq == seq) else { continue };
                     let mut tex = HashMap::new();
                     for (id, w, h, px) in pixels {
@@ -2203,6 +2250,12 @@ impl App {
                             tex.insert(id, img);
                         }
                     }
+                    let vh = self.view_h();
+                    let t = &mut self.tabs[i];
+                    t.loading = false;
+                    let vw = t.vw;
+                    let Some(page) = t.page.as_mut() else { continue };
+                    let dl = page.settle(images, dl, &mut self.dw, vw, vh);
                     if std::env::var("HAYATE_MEMLOG").is_ok() {
                         let st = &page.styles;
                         let dom_n = page.doc.dom.nodes.len();
@@ -2229,11 +2282,9 @@ impl App {
                     t.tex = tex;
                     t.pics = Some(pics::Pics::new(raw));
                     t.dl = Some(dl);
-                    t.page = Some(page);
-                    t.loading = false;
                     save_cookies();
                     if i == self.cur {
-                        self.autofocus();
+                        self.moved();
                     }
                     let t = &mut self.tabs[i];
                     // the window may have changed size while this page loaded
@@ -2324,10 +2375,11 @@ impl App {
         self.relayout_due = false;
         let mk = media_key(&page.doc.sheets, vw, vh);
         if mk != page.styles.media_key {
-            page.styles = Cascade { dom: &page.doc.dom, sheets: &page.doc.sheets, vw, vh }.run();
+            page.styles = Arc::new(Cascade { dom: &page.doc.dom, sheets: &page.doc.sheets, vw, vh }.run());
         }
+        page.touched = true;
         let frac = t.dl.as_ref().map_or(0.0, |d| if d.height > 0.0 { t.scroll / d.height } else { 0.0 });
-        let dl = layout::layout(&page.doc.dom, &page.styles, &mut self.dw, &mut page.images, &page.doc.base, vw, vh);
+        let dl = page.lay_out(&mut self.dw, vw, vh);
         t.scroll = (frac * dl.height).max(0.0);
         t.target = t.scroll;
         t.dl = Some(dl);
@@ -2335,9 +2387,14 @@ impl App {
         if let Some(p) = t.pics.as_mut() {
             p.moved();
         }
-        // the matches moved with the text
-        if self.find.is_some() {
-            self.open_find();
+        self.moved();
+    }
+
+    /// The page in front was laid out again: what points at places on it finds them anew.
+    fn moved(&mut self) {
+        self.find_again();
+        if self.picking.is_some() {
+            self.measure_boxes();
         }
     }
 
@@ -3152,6 +3209,35 @@ fn write_bmp(path: &str, w: u32, h: u32, bgra: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_typed_outlives_the_pictures() {
+        let html = "<body style='margin:0'><input name=q><img src=/a.png><p>after</p>";
+        let mut dw = Dw::new();
+        let arrive = |dw: &mut Dw, typed: bool| {
+            let doc = load::from_html(html, Url { host: "example.com".into(), path: "/".into() }, 1);
+            let styles = Cascade { dom: &doc.dom, sheets: &doc.sheets, vw: 500.0, vh: 400.0 }.run();
+            let mut images = Images::default();
+            layout::layout(&doc.dom, &styles, dw, &mut images, &doc.base, 500.0, 400.0);
+            let mut page = Page::new(doc, styles, images.clone());
+            // what the thread fetching the pictures still holds, and what it makes of it
+            let (doc, styles) = (page.doc.clone(), page.styles.clone());
+            images.sizes[0] = Some((50.0, 900.0));
+            let q = (0..doc.dom.nodes.len() as u32).find(|&n| doc.dom.attr(n, crate::web::dom::t::name) == Some("q")).unwrap();
+            if typed {
+                crate::web::form::set_value(page.dom_mut(), q, "weasel");
+            }
+            let dl = layout::layout(&doc.dom, &styles, dw, &mut images, &doc.base, 500.0, 400.0);
+            assert_eq!(crate::web::form::value(&doc.dom, q), "", "the fetching thread's page is its own");
+            let dl = page.settle(images, dl, dw, 500.0, 400.0);
+            assert!(dl.height > 900.0, "laid out around the picture");
+            (crate::web::form::value(&page.doc.dom, q), dl.glyphs.len())
+        };
+        let (empty, few) = arrive(&mut dw, false);
+        let (kept, more) = arrive(&mut dw, true);
+        assert_eq!((empty.as_str(), kept.as_str()), ("", "weasel"));
+        assert_eq!(more, few + 6, "and it is drawn in the box");
+    }
 
     #[test]
     fn only_our_own_pages_run_actions() {

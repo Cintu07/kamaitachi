@@ -90,6 +90,7 @@ pub fn name(a: u32) -> &'static str {
     interner().lock().unwrap_or_else(|e| e.into_inner()).names.get(a as usize).copied().unwrap_or("")
 }
 
+#[derive(Clone)]
 pub struct Elem {
     pub tag: u32,
     pub attrs: Vec<(u32, String)>,
@@ -97,12 +98,14 @@ pub struct Elem {
     pub classes: Vec<u32>,
 }
 
+#[derive(Clone)]
 pub enum Kind {
     Doc,
     Elem(Box<Elem>),
     Text(String),
 }
 
+#[derive(Clone)]
 pub struct Node {
     pub parent: NodeId,
     pub first: NodeId,
@@ -112,6 +115,7 @@ pub struct Node {
     pub kind: Kind,
 }
 
+#[derive(Clone)]
 pub struct Dom {
     pub nodes: Vec<Node>,
     /// no <!doctype html>: old table rules apply

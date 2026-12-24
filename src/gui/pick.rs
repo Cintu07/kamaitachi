@@ -32,7 +32,7 @@ impl App {
         self.say("click what to hide · arrows for a bigger box · backspace undoes · esc");
     }
 
-    fn measure_boxes(&mut self) {
+    pub(super) fn measure_boxes(&mut self) {
         let (vw, vh) = (self.view_w(), self.view_h());
         let c = self.cur;
         let Some(page) = self.tabs[c].page.as_mut() else { return };
@@ -143,7 +143,7 @@ impl App {
     fn rehide(&mut self, host: &str) {
         let Some(page) = self.tab_mut().page.as_mut() else { return };
         let i = page.doc.hidden;
-        if let Some(s) = page.doc.sheets.get_mut(i) {
+        if let Some(s) = Arc::make_mut(&mut page.doc).sheets.get_mut(i) {
             *s = Arc::new(crate::web::css::parse_sheet(&hide::css(host)));
         }
         self.restyle();

@@ -182,9 +182,9 @@ impl App {
         let c = self.cur;
         if let Some(page) = self.tabs[c].page.as_mut() {
             if let Some(u) = a.user_node {
-                form::set_value(&mut page.doc.dom, u, &user);
+                form::set_value(page.dom_mut(), u, &user);
             }
-            form::set_value(&mut page.doc.dom, a.pw_node, &pw);
+            form::set_value(page.dom_mut(), a.pw_node, &pw);
         }
         self.restyle();
     }

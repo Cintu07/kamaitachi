@@ -68,6 +68,15 @@ impl App {
         self.search_page();
     }
 
+    /// Finds the same words again after the page was laid out anew.
+    pub(super) fn find_again(&mut self) {
+        let (vw, vh) = (self.view_w(), self.view_h());
+        let t = &mut self.tabs[self.cur];
+        let (Some(f), Some(page)) = (self.find.as_mut().filter(|f| f.tab == t.id), t.page.as_mut()) else { return };
+        f.paras = layout::layout_boxes(&page.doc.dom, &page.styles, &mut self.dw, &mut page.images, &page.doc.base, vw, vh).paras;
+        self.search_page();
+    }
+
     fn search_page(&mut self) {
         let Some(f) = self.find.as_mut() else { return };
         let q: Vec<u16> = lower(&f.edit.text().encode_utf16().collect::<Vec<_>>());

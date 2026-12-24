@@ -216,6 +216,7 @@ fn absolutize(css: &str, sheet_url: &Url) -> String {
     out
 }
 
+#[derive(Clone)]
 pub struct Doc {
     pub url: Url,
     /// for links: the document url or its <base href>

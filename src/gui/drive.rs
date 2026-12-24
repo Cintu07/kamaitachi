@@ -1,6 +1,7 @@
 //! Test renders can use a page before the picture is taken: HAYATE_DO holds steps, each
 //! run once the page has loaded. It calls the same functions the window's messages do, so
 //! nothing is sent to the desktop and no window is shown.
+//! A step that starts with `soon` runs while the page's pictures are still coming.
 //!
 //! HAYATE_DO="on q; type weasel; key enter" searches. The steps are: `on NAME` (click the
 //! control with that name), `click X Y` and `move X Y` (page css px from the top of the
@@ -18,12 +19,17 @@ impl App {
             return self.drove && self.tab().loading;
         }
         // a step draws the window, which asks for the next one
-        if self.tab().loading || self.driving {
+        let soon = self.tab().page.is_some() && self.steps.first().is_some_and(|s| s.starts_with("soon "));
+        if (self.tab().loading && !soon) || self.driving {
             return true;
         }
         self.driving = true;
         self.drove = true;
-        let step = self.steps.remove(0);
+        let mut step = self.steps.remove(0);
+        if let Some(s) = step.strip_prefix("soon ").map(str::to_string) {
+            eprintln!("drive: {s} ({})", if self.tab().loading { "pictures still coming" } else { "page complete" });
+            step = s;
+        }
         let (verb, rest) = step.split_once(' ').unwrap_or((step.as_str(), ""));
         match verb {
             "on" => match self.named(rest) {

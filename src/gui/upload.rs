@@ -76,10 +76,10 @@ impl App {
         page.files.retain(|f| f.0 != node);
         match shown {
             Some(s) => {
-                page.doc.dom.set_attr(node, form::chosen(), &s);
+                page.dom_mut().set_attr(node, form::chosen(), &s);
                 page.files.push((node, paths));
             }
-            None => page.doc.dom.remove_attr(node, form::chosen()),
+            None => page.dom_mut().remove_attr(node, form::chosen()),
         }
         self.restyle();
     }
