@@ -118,6 +118,17 @@ struct Deco {
     ring: Option<usize>,
     /// first of four border rects: top, right, bottom, left
     sides: Option<usize>,
+    /// a fieldset whose legend sits in its top border
+    legend: Option<Gap>,
+}
+
+/// Where a legend breaks the border it sits in, measured from the fieldset's corner.
+#[derive(Clone, Copy, Default, Debug)]
+struct Gap {
+    /// how far down the border starts, so that it runs through the legend's middle
+    down: f32,
+    from: f32,
+    to: f32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -274,13 +285,14 @@ impl<'a> Layout<'a> {
     /// Children in box order: ::before, the element's children (display: contents
     /// flattened), ::after.
     fn kids(&self, n: NodeId, out: &mut Vec<Child>) {
+        let legend = self.legend_of(n);
         if self.st.before.contains_key(&n) {
             out.push(Child::Before(n));
         }
         for c in self.dom.children(n) {
             if self.dom.text(c).is_some() {
                 out.push(Child::Text(c));
-            } else if self.dom.elem(c).is_some() {
+            } else if self.dom.elem(c).is_some() && legend != Some(c) {
                 let s = self.style(c);
                 if s.display == Display::Contents {
                     self.kids(c, out);
@@ -292,6 +304,56 @@ impl<'a> Layout<'a> {
         if self.st.after.contains_key(&n) {
             out.push(Child::After(n));
         }
+    }
+
+    /// The legend a fieldset wears in its top border: its first one, unless css moved that
+    /// out of the way. It is laid out with the border and not with the other children.
+    fn legend_of(&self, n: NodeId) -> Option<NodeId> {
+        if self.dom.tag(n) != t::fieldset || self.style(n).display == Display::Contents {
+            return None;
+        }
+        self.dom.children(n).find(|&c| {
+            let s = self.style(c);
+            self.dom.tag(c) == t::legend && !matches!(s.display, Display::None | Display::Contents) && s.float == 0 && !matches!(s.position, 2 | 3) && !s.gone
+        })
+    }
+
+    /// Lays out a fieldset's legend at the top of its box and says how much taller than
+    /// the border it is.
+    fn legend(&mut self, l: NodeId, b: [f32; 4], bx: f32, by: f32, cx: f32, cw: f32) -> (Gap, f32) {
+        let s = self.style(l);
+        let (m, auto) = self.margins(s, cw);
+        let room = (cw - m[1] - m[3]).max(0.0);
+        let w = match s.width.get(cw) {
+            Some(v) if s.border_box => v,
+            Some(v) => {
+                let p = self.padding(s, cw);
+                v + p[1] + p[3] + s.bw[1] + s.bw[3]
+            }
+            None => {
+                let (mn, mx) = self.intrinsic(l);
+                mx.min(room).max(mn)
+            }
+        };
+        let align = self.dom.attr(l, t::align).unwrap_or("");
+        let free = (room - w).max(0.0);
+        let x = if (auto[1] && auto[3]) || align.eq_ignore_ascii_case("center") {
+            free / 2.0
+        } else if auto[3] || align.eq_ignore_ascii_case("right") {
+            free
+        } else {
+            0.0
+        };
+        let from = self.mark();
+        let bo = self.block(l, cx + x, by, cw, Opt { width: Some(w), ..Default::default() }, &mut Floats::default());
+        let tall = bo.mt + bo.h + bo.mb;
+        let gap = |down: f32| Gap { down, from: bo.x - bx, to: bo.x + bo.w - bx };
+        if tall <= b[0] {
+            // a thick border holds it whole
+            self.translate(from, 0.0, (b[0] - tall) / 2.0);
+            return (gap(0.0), 0.0);
+        }
+        (gap((bo.mt + (bo.h - b[0]) / 2.0).max(0.0)), tall - b[0])
     }
 
     fn classify(&mut self, c: Child) -> Class {
@@ -371,7 +433,7 @@ impl<'a> Layout<'a> {
         let p = self.padding(s, cw);
         let b = s.bw;
         let pbh = p[1] + p[3] + b[1] + b[3];
-        let pbv = p[0] + p[2] + b[0] + b[2];
+        let mut pbv = p[0] + p[2] + b[0] + b[2];
         let tag = self.dom.tag(n);
         let replaced = is_replaced(tag);
         let shrink = matches!(s.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid | Display::InlineTable | Display::Table)
@@ -423,10 +485,18 @@ impl<'a> Layout<'a> {
         let bx = x + m[3];
         let by = y + m[0];
         let cx = bx + b[3] + p[3];
-        let cy = by + b[0] + p[0];
+        let mut cy = by + b[0] + p[0];
         let content_w = (w - pbh).max(0.0);
         let start = self.mark();
-        let deco = self.reserve_deco(n, s);
+        let mut deco = self.reserve_deco(n, s);
+        let mut above = 0.0;
+        if let Some(l) = self.legend_of(n) {
+            let (gap, more) = self.legend(l, b, bx, by, cx, content_w);
+            deco.legend = Some(gap);
+            above = more;
+            cy += more;
+            pbv += more;
+        }
         let content = self.mark();
         let positioned = s.position != 0;
         if positioned {
@@ -437,7 +507,7 @@ impl<'a> Layout<'a> {
         });
         let child_cbh = spec_h;
         let mut own = Floats::default();
-        let bfc = s.overflow != 0 || shrink || matches!(s.display, Display::TableCell | Display::Flex | Display::Grid) || opt.width.is_some() || n == self.root;
+        let bfc = s.overflow != 0 || shrink || matches!(s.display, Display::TableCell | Display::Flex | Display::Grid) || opt.width.is_some() || n == self.root || tag == t::fieldset;
         let fl: &mut Floats = if bfc { &mut own } else { floats };
         let mut ch = if replaced {
             let (rw, rh) = rsize.unwrap_or_else(|| {
@@ -488,14 +558,14 @@ impl<'a> Layout<'a> {
             self.out.links.push(Link { r: Rect::new(bx, by, w, bh), href: i });
         }
         if positioned {
-            let pad = Rect::new(bx + b[3], by + b[0], w - b[1] - b[3], bh - b[0] - b[2]);
+            let pad = Rect::new(bx + b[3], by + b[0] + above, w - b[1] - b[3], bh - b[0] - b[2] - above);
             let q = self.abs.pop().unwrap_or_default();
             for (an, sx, sy, sw) in q {
                 self.abspos(an, sx, sy, sw, pad);
             }
         }
         if s.overflow != 0 {
-            let clip = Rect::new(bx + b[3], by + b[0], (w - b[1] - b[3]).max(0.0), (bh - b[0] - b[2]).max(0.0));
+            let clip = Rect::new(bx + b[3], by + b[0] + above, (w - b[1] - b[3]).max(0.0), (bh - b[0] - b[2] - above).max(0.0));
             self.clip_range(content, clip);
         }
         if !s.visible {
@@ -555,13 +625,17 @@ impl<'a> Layout<'a> {
             self.out.items.push(Item::Image { r: z, img: id, alpha: 0, radius: 0.0, clip: 0 });
         }
         if s.bw.iter().any(|w| *w > 0.0) {
+            // a border broken by a legend is drawn in pieces
+            let broken = self.legend_of(n).is_some() as usize;
             let uniform = s.bw.iter().all(|w| *w == s.bw[0]) && s.bc.iter().all(|c| *c == s.bc[0]);
             if uniform && s.radius != L::ZERO {
                 d.ring = Some(self.out.items.len());
-                self.out.items.push(Item::Ring { r: z, width: 0.0, color: [0; 4], radius: 0.0, clip: 0 });
+                for _ in 0..1 + 2 * broken {
+                    self.out.items.push(Item::Ring { r: z, width: 0.0, color: [0; 4], radius: 0.0, clip: 0 });
+                }
             } else {
                 d.sides = Some(self.out.items.len());
-                for _ in 0..4 {
+                for _ in 0..4 + broken {
                     self.out.items.push(Item::Rect { r: z, color: [0; 4], radius: 0.0, clip: 0 });
                 }
             }
@@ -571,7 +645,8 @@ impl<'a> Layout<'a> {
 
     fn fill_deco(&mut self, n: NodeId, s: &Style, bo: &BoxOut) {
         let _ = n;
-        let r = Rect::new(bo.x, bo.y, bo.w, bo.h);
+        let down = bo.deco.legend.map_or(0.0, |g| g.down);
+        let r = Rect::new(bo.x, bo.y + down, bo.w, (bo.h - down).max(0.0));
         let radius = s.radius.or0(bo.w).min(bo.w / 2.0).min(bo.h / 2.0).max(0.0);
         if let Some(i) = bo.deco.bg {
             self.out.items[i] = Item::Rect { r, color: s.bg, radius, clip: 0 };
@@ -599,7 +674,24 @@ impl<'a> Layout<'a> {
         }
         let col = |k: usize| s.bc[k].unwrap_or(s.color);
         if let Some(i) = bo.deco.ring {
-            self.out.items[i] = Item::Ring { r, width: s.bw[0], color: col(0), radius, clip: 0 };
+            let ring = |clip| Item::Ring { r, width: s.bw[0], color: col(0), radius, clip };
+            if let Some(g) = bo.deco.legend {
+                // left of the legend, right of it, and all that is below the top border
+                let (a, z) = (g.from.clamp(0.0, r.w), g.to.clamp(0.0, r.w));
+                let parts = [Rect::new(r.x, r.y, a, r.h), Rect::new(r.x + z, r.y, r.w - z, r.h), Rect::new(r.x + a, r.y + s.bw[0], z - a, (r.h - s.bw[0]).max(0.0))];
+                for (k, part) in parts.into_iter().enumerate() {
+                    let mut clip = self.out.items[i + k].clip();
+                    if clip == 0 {
+                        self.out.clips.push(part);
+                        clip = (self.out.clips.len() - 1).min(u16::MAX as usize) as u16;
+                    } else {
+                        self.out.clips[clip as usize] = part;
+                    }
+                    self.out.items[i + k] = ring(clip);
+                }
+            } else {
+                self.out.items[i] = ring(0);
+            }
         }
         if let Some(i) = bo.deco.sides {
             let b = s.bw;
@@ -611,6 +703,12 @@ impl<'a> Layout<'a> {
             ];
             for k in 0..4 {
                 self.out.items[i + k] = Item::Rect { r: rects[k], color: if b[k] > 0.0 { col(k) } else { [0; 4] }, radius: 0.0, clip: 0 };
+            }
+            if let Some(g) = bo.deco.legend {
+                let (a, z) = (g.from.clamp(0.0, r.w), g.to.clamp(0.0, r.w));
+                let color = if b[0] > 0.0 { col(0) } else { [0; 4] };
+                self.out.items[i] = Item::Rect { r: Rect::new(r.x, r.y, a, b[0]), color, radius: 0.0, clip: 0 };
+                self.out.items[i + 4] = Item::Rect { r: Rect::new(r.x + z, r.y, r.w - z, b[0]), color, radius: 0.0, clip: 0 };
             }
         }
     }
@@ -2383,7 +2481,7 @@ impl<'a> Layout<'a> {
             let mn = if s.max_w.pct() || s.width.pct() { 0.0 } else { v };
             return (mn, v);
         }
-        let (mn, mx) = match s.display {
+        let (mut mn, mut mx) = match s.display {
             Display::Table | Display::InlineTable => {
                 let (rows, _) = self.table_rows(n);
                 let (mins, maxs) = self.table_cols(&rows);
@@ -2460,6 +2558,12 @@ impl<'a> Layout<'a> {
                 (mn, mx)
             }
         };
+        if let Some(l) = self.legend_of(n) {
+            let (m, _) = self.margins(self.style(l), 0.0);
+            let (a, b) = self.intrinsic(l);
+            mn = mn.max(a + m[1] + m[3]);
+            mx = mx.max(b + m[1] + m[3]);
+        }
         (clamp(mn + pbh), clamp(mx + pbh))
     }
 
@@ -2622,6 +2726,30 @@ pub mod tests {
         assert_eq!((r.x, r.w), (440.0, 60.0));
         assert_eq!(l.y, 10.0, "centered in the 40px line");
         assert_eq!(r.y, 5.0);
+    }
+
+    #[test]
+    fn a_legend_sits_in_the_border_and_breaks_it() {
+        let css = "body{margin:0} fieldset{margin:0;padding:10px;border:2px solid #f00} legend{padding:0;width:50px;height:20px;background:#0f0} p{margin:0;height:30px;background:#00f} .after{background:#ff0}";
+        let page = |f: &str| format!("<fieldset {f}><p>x</p><legend>name</legend></fieldset><p class=after></p>");
+        let dl = render(&page(""), css, 300.0);
+        let legend = rects(&dl, [0, 255, 0, 255])[0];
+        // on top, though it comes second, and inside the padding on the left
+        assert_eq!((legend.x, legend.y, legend.w), (12.0, 0.0, 50.0));
+        let border = rects(&dl, [255, 0, 0, 255]);
+        let top: Vec<_> = border.iter().filter(|r| r.h == 2.0 && r.y < 20.0).map(|r| (r.x, r.y, r.w)).collect();
+        assert_eq!(top, [(0.0, 9.0, 12.0), (62.0, 9.0, 238.0)], "the line runs through the legend's middle and stops for it");
+        assert_eq!(rects(&dl, [0, 0, 255, 255])[0].y, 30.0, "the rest starts below the legend and the padding");
+        assert_eq!(rects(&dl, [255, 255, 0, 255])[0].y, 72.0);
+        // rounded corners: three pieces of one ring, none of them over the legend
+        let dl = render(&page("style='border-radius:8px'"), css, 300.0);
+        let pieces: Vec<Rect> = dl.items.iter().filter_map(|i| if let Item::Ring { clip, .. } = i { Some(dl.clips[*clip as usize]) } else { None }).collect();
+        assert_eq!(pieces.len(), 3);
+        assert!(pieces.iter().all(|c| { let i = c.intersect(&Rect::new(12.0, 9.0, 50.0, 2.0)); i.w <= 0.0 || i.h <= 0.0 }), "{pieces:?}");
+        // with no legend it is a plain box, and one that is hidden is no legend
+        for f in ["<fieldset><p>x</p></fieldset>", "<fieldset><legend style='display:none'>n</legend><p>x</p></fieldset>"] {
+            assert_eq!(rects(&render(f, css, 300.0), [255, 0, 0, 255]).len(), 4);
+        }
     }
 
     #[test]
