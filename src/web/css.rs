@@ -433,7 +433,11 @@ pub fn parse_sel(s: &str) -> Option<Sel> {
             continue;
         }
         if !parts.is_empty() {
-            combs.push(pending.take().unwrap_or(if ws { Comb::Desc } else { return None }));
+            combs.push(match pending.take() {
+                Some(c) => c,
+                None if ws => Comb::Desc,
+                None => return None,
+            });
         } else if pending.is_some() {
             return None; // a relative selector (nesting) we do not handle
         }
@@ -870,6 +874,11 @@ mod tests {
             ("li:nth-child(2n)", li2, true),
             ("li:first-child", li2, false),
             ("li + li", li2, true),
+            // minified, with no spaces around the combinator
+            ("ul>.x", li2, true),
+            (".content>ul>li+li", li2, true),
+            ("div>li", li2, false),
+            ("ul~p", p, true),
             ("ul ~ p", p, true),
             ("p[lang|=en]", p, true),
             ("p[lang^='en' i]", p, true),
