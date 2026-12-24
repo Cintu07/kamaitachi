@@ -8,6 +8,7 @@
 //! `<use>` names is copied into it.
 
 use super::dom::{lookup, name, Dom, Elem, Kind, NodeId};
+use super::style::{Display, Ink, Styles};
 use super::Rgba;
 use std::collections::HashMap;
 
@@ -56,6 +57,7 @@ pub struct Shared {
 
 struct Writer<'a> {
     dom: &'a Dom,
+    st: &'a Styles,
     colour: String,
     shared: &'a mut Shared,
     /// how many `<use>` deep this is
@@ -66,12 +68,12 @@ struct Writer<'a> {
 }
 
 /// The `<svg>` at `n` as a document of its own, drawn in `color` where it says
-/// currentColor and shown `size` css px large. None when there is too much of it.
-pub fn markup(dom: &Dom, n: NodeId, color: Rgba, size: (f32, f32), shared: &mut Shared) -> Option<String> {
+/// currentColor, shown `size` css px large and with the colours `st` gives its shapes. None when there is too much of it.
+pub fn markup(dom: &Dom, st: &Styles, n: NodeId, color: Rgba, size: (f32, f32), shared: &mut Shared) -> Option<String> {
     let e = dom.elem(n)?;
     let vb = view_box(e);
-    let mut w = Writer { dom, colour: format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]), shared, depth: 0, view: vb.map_or(size, |v| (v[2], v[3])), out: String::from("<svg") };
-    w.attrs(e, &["xmlns"]);
+    let mut w = Writer { dom, st, colour: format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]), shared, depth: 0, view: vb.map_or(size, |v| (v[2], v[3])), out: String::from("<svg") };
+    w.attrs(n, e, &["xmlns"]);
     if vb.is_none() {
         // with no viewBox a unit is a css px, whatever size css then gives the box
         w.out.push_str(&format!(" viewBox=\"0 0 {} {}\"", size.0, size.1));
@@ -121,11 +123,28 @@ fn fit(vb: [f32; 4], w: f32, h: f32, par: &str) -> (f32, f32, f32, f32) {
 const PLACING: &[&str] = &["x", "y", "width", "height", "href", "xlink:href", "viewbox", "preserveaspectratio", "id", "xmlns", "overflow"];
 
 impl Writer<'_> {
-    fn attrs(&mut self, e: &Elem, but: &[&str]) {
+    fn attrs(&mut self, n: NodeId, e: &Elem, but: &[&str]) {
+        // a colour from css goes before the attribute of the same name
+        let css = self.st.get(n).map_or([("fill", Ink::Unset), ("stroke", Ink::Unset)], |s| [("fill", s.fill), ("stroke", s.stroke)]);
+        for (k, ink) in css {
+            match ink {
+                Ink::Unset => {}
+                Ink::None => self.out.push_str(&format!(" {k}=\"none\"")),
+                Ink::Color(c) => {
+                    self.out.push_str(&format!(" {k}=\"#{:02x}{:02x}{:02x}\"", c[0], c[1], c[2]));
+                    if c[3] < 255 {
+                        self.out.push_str(&format!(" {k}-opacity=\"{:.3}\"", c[3] as f32 / 255.0));
+                    }
+                }
+            }
+        }
         for (a, v) in &e.attrs {
             let an = name(*a);
             // the browser's own notes, and handlers that would never run. A prefix the
             // picture does not declare is an error in xml, and drawing programs leave many
+            if css.iter().any(|(k, ink)| *ink != Ink::Unset && (an == *k || an.strip_suffix("-opacity") == Some(k))) {
+                continue;
+            }
             if an.starts_with('\u{1}') || an.starts_with("on") || (an.contains(':') && an != "xlink:href") || but.contains(&an) {
                 continue;
             }
@@ -153,13 +172,16 @@ impl Writer<'_> {
             Kind::Elem(e) => e,
             _ => return,
         };
+        if self.st.get(n).is_some_and(|s| s.display == Display::None) {
+            return;
+        }
         let tag = cased(name(e.tag));
         match tag {
             // scripts do nothing in a picture, foreignObject holds html Direct2D cannot
             // draw, and a symbol shows only where a <use> asks for it
             "script" | "foreignObject" | "symbol" => {}
             _ if tag.contains(':') => {}
-            "use" => self.copy(e),
+            "use" => self.copy(n, e),
             "svg" => self.viewport(n, e, attr(e, "x"), attr(e, "y"), attr(e, "width"), attr(e, "height")),
             _ => self.plain(n, e, tag, &[]),
         }
@@ -168,7 +190,7 @@ impl Writer<'_> {
     fn plain(&mut self, n: NodeId, e: &Elem, tag: &str, but: &[&str]) {
         self.out.push('<');
         self.out.push_str(tag);
-        self.attrs(e, but);
+        self.attrs(n, e, but);
         self.out.push('>');
         self.children(n);
         self.out.push_str("</");
@@ -203,7 +225,7 @@ impl Writer<'_> {
 
     /// What a `<use>` names, copied to where the `<use>` is. One that names something in
     /// another file, or nothing, draws nothing.
-    fn copy(&mut self, e: &Elem) {
+    fn copy(&mut self, u: NodeId, e: &Elem) {
         let Some(id) = attr(e, "href").or_else(|| attr(e, "xlink:href")).and_then(|v| v.trim().strip_prefix('#')).and_then(lookup) else { return };
         if self.depth >= DEEPEST || self.shared.copied > COPIED {
             return;
@@ -223,7 +245,7 @@ impl Writer<'_> {
         let start = self.out.len();
         self.depth += 1;
         self.out.push_str("<g");
-        self.attrs(e, PLACING);
+        self.attrs(u, e, PLACING);
         self.out.push('>');
         let tag = cased(name(t.tag));
         let own = |k: &str| attr(e, k).or_else(|| attr(t, k));
@@ -232,7 +254,7 @@ impl Writer<'_> {
             "g" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "image" | "use" => {
                 let (x, y) = (attr(e, "x").and_then(|v| length(v, self.view.0)).unwrap_or(0.0), attr(e, "y").and_then(|v| length(v, self.view.1)).unwrap_or(0.0));
                 self.out.push_str(&format!("<g transform=\"translate({x} {y})\">"));
-                if tag == "use" { self.copy(t) } else { self.plain(n, t, tag, &["id"]) }
+                if tag == "use" { self.copy(n, t) } else { self.plain(n, t, tag, &["id"]) }
                 self.out.push_str("</g>");
             }
             _ => {}
@@ -261,7 +283,7 @@ mod tests {
     fn inline_svg_comes_back_as_a_document() {
         let d = parse(r#"<p><svg viewBox="0 0 16 16" width=16 onclick="x()"><linearGradient id=g gradientUnits="userSpaceOnUse"></linearGradient><path fill="currentColor" d="M0 0h16v8z"/><script>evil()</script></svg></p>"#);
         let n = (0..d.nodes.len() as u32).find(|&n| d.tag(n) == t::svg).unwrap();
-        let m = markup(&d, n, [0x12, 0x34, 0x56, 255], (16.0, 16.0), &mut Shared::default()).unwrap();
+        let m = markup(&d, &styles(&d, ""), n, [0x12, 0x34, 0x56, 255], (16.0, 16.0), &mut Shared::default()).unwrap();
         assert!(m.starts_with(r#"<svg viewBox="0 0 16 16" width="16" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">"#), "{m}");
         assert!(m.contains(r#"<linearGradient id="g" gradientUnits="userSpaceOnUse">"#), "{m}");
         assert!(m.contains(r##"fill="#123456""##), "{m}");
@@ -269,10 +291,29 @@ mod tests {
         assert_eq!(crate::url::percent_decode(&data_url("a+b 100%")["data:image/svg+xml,".len()..]), "a+b 100%");
     }
 
+    fn styles(d: &Dom, css: &str) -> Styles {
+        let sheets = [std::sync::Arc::new(crate::web::css::parse_sheet(css))];
+        crate::web::style::Cascade { dom: d, sheets: &sheets, vw: 800.0, vh: 600.0 }.run()
+    }
+
+    #[test]
+    fn css_colours_the_shapes() {
+        let d = parse("<a><svg class=i fill=red width=1em height=2em><path fill=blue stroke=green d='M0 0h1'/><circle class=ring /><rect class=off /></svg></a>");
+        let st = styles(&d, "svg{font-size:20px} a{color:#112233} a>.i{fill:currentColor} path{stroke:none} .ring{fill:rgba(0,0,255,.5)} .off{display:none}");
+        let n = (0..d.nodes.len() as u32).find(|&n| d.tag(n) == t::svg).unwrap();
+        let s = st.get(n).unwrap();
+        assert_eq!((s.width.get(0.0), s.height.get(0.0)), (Some(20.0), Some(40.0)));
+        let m = markup(&d, &st, n, [0, 0, 0, 255], (20.0, 40.0), &mut Shared::default()).unwrap();
+        assert!(m.starts_with(r##"<svg fill="#112233" class"##) && !m.contains("red"), "{m}");
+        // a shape's own attribute still beats what it inherits
+        assert!(m.contains(r##"<path stroke="none" fill="blue""##), "{m}");
+        assert!(m.contains(r##"<circle fill="#0000ff" fill-opacity="0.502""##) && !m.contains("rect"), "{m}");
+    }
+
     fn first_svg_with(page: &str, wants: &str, shared: &mut Shared) -> Option<String> {
         let d = parse(page);
         let n = (0..d.nodes.len() as u32).find(|&n| d.tag(n) == t::svg && d.elem(n).is_some_and(|e| attr(e, "class") == Some(wants))).unwrap();
-        markup(&d, n, [0, 0, 0, 255], (24.0, 24.0), shared)
+        markup(&d, &styles(&d, ""), n, [0, 0, 0, 255], (24.0, 24.0), shared)
     }
 
     #[test]

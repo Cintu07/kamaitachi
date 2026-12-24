@@ -129,6 +129,16 @@ fn custom_get(c: &Option<Arc<CNode>>, name: u32) -> Option<Arc<str>> {
     None
 }
 
+/// The colour of an SVG shape's inside or outline, as css gave it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Ink {
+    /// css says nothing about it
+    #[default]
+    Unset,
+    None,
+    Color(Rgba),
+}
+
 #[derive(Clone)]
 pub struct Style {
     pub display: Display,
@@ -206,6 +216,10 @@ pub struct Style {
     pub content: Option<Arc<str>>,
     /// clipped to nothing (the "visually hidden" pattern) or moved off screen
     pub gone: bool,
+    /// what css asks an SVG shape to be filled and drawn round with. Inheriting is left to
+    /// the SVG itself, where a shape's own attribute still wins over what it inherits
+    pub fill: Ink,
+    pub stroke: Ink,
     pub aspect: Option<f32>,
     /// drawn through a css mask (an icon): its background is the icon's ink, not a box
     pub masked: bool,
@@ -269,6 +283,8 @@ pub fn initial() -> Style {
         spacing: 0.0,
         content: None,
         gone: false,
+        fill: Ink::Unset,
+        stroke: Ink::Unset,
         aspect: None,
         masked: false,
         customs: None,
@@ -392,6 +408,8 @@ enum P {
     XForm,
     Aspect,
     Mask,
+    Fill,
+    Stroke,
     Count,
 }
 
@@ -476,6 +494,8 @@ fn longhand(n: &str) -> Option<P> {
         "clip-path" => P::ClipPath,
         "transform" | "translate" => P::XForm,
         "aspect-ratio" => P::Aspect,
+        "fill" => P::Fill,
+        "stroke" => P::Stroke,
         "mask-image" | "-webkit-mask-image" | "mask" | "-webkit-mask" => P::Mask,
         _ => return None,
     })
@@ -1325,6 +1345,8 @@ fn hints(dom: &Dom, n: NodeId, out: &mut Vec<Decl>) {
     };
     for (k, v) in &e.attrs {
         match *k {
+            // an svg's size is a css length, and icons are often 1em
+            t::width | t::height if e.tag == t::svg && v.trim().ends_with(|c: char| c.is_ascii_alphabetic()) => add(super::dom::name(*k), v.trim().into()),
             t::bgcolor => add("background-color", v.clone()),
             t::width if matches!(e.tag, t::table | t::td | t::th | t::img | t::col | t::hr | t::iframe | t::video | t::canvas | t::input | t::svg) => {
                 if let Some(d) = dim(v) {
@@ -1666,6 +1688,13 @@ fn apply(p: P, v: &str, s: &mut Style, parent: &Style, rem: f32, vw: f32, vh: f3
             if let Some(c) = parse_color(&lv, parent.color) {
                 s.color = c;
             }
+        }
+        P::Fill | P::Stroke => {
+            let ink = match lv.as_str() {
+                "none" => Ink::None,
+                _ => parse_color(&lv, s.color).map_or(Ink::Unset, Ink::Color),
+            };
+            if p == P::Fill { s.fill = ink } else { s.stroke = ink }
         }
         P::Bg => {
             if let Some(c) = parse_color(&lv, s.color) {
@@ -2128,6 +2157,8 @@ fn copy(p: P, s: &mut Style, f: &Style) {
             s.inset[k] = f.inset[k].clone();
         }
         P::Color => s.color = f.color,
+        P::Fill => s.fill = f.fill,
+        P::Stroke => s.stroke = f.stroke,
         P::Bg => s.bg = f.bg,
         P::BgImage => s.bg_image = f.bg_image.clone(),
         P::Family => s.font_family = f.font_family.clone(),

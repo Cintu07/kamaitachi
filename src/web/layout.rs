@@ -1383,7 +1383,7 @@ impl<'a> Layout<'a> {
             t::svg => {
                 if r.w > 0.0
                     && r.h > 0.0
-                    && let Some(m) = crate::web::svg::markup(self.dom, n, s.color, (r.w, r.h), &mut self.svg)
+                    && let Some(m) = crate::web::svg::markup(self.dom, self.st, n, s.color, (r.w, r.h), &mut self.svg)
                 {
                     let id = self.img.id(&crate::web::svg::data_url(&m));
                     self.out.items.push(Item::Image { r, img: id, alpha: 255, radius: 0.0, clip: 0 });
