@@ -2366,7 +2366,8 @@ impl App {
         let (vw, vh) = (self.view_w(), self.view_h());
         let c = self.cur;
         let t = &mut self.tabs[c];
-        if (t.vw - vw).abs() < 0.5 {
+        let turned = t.page.as_ref().is_some_and(|p| p.styles.media_key.last() != Some(&crate::web::css::dark()));
+        if (t.vw - vw).abs() < 0.5 && !turned {
             self.relayout_due = false;
             return;
         }

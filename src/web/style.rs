@@ -223,6 +223,8 @@ pub struct Style {
     pub fill: Ink,
     pub stroke: Ink,
     pub aspect: Option<f32>,
+    /// shown in its dark colours, because the page has them and they are liked
+    pub dark: bool,
     /// drawn through a css mask (an icon): its background is the icon's ink, not a box
     pub masked: bool,
     pub customs: Option<Arc<CNode>>,
@@ -289,6 +291,7 @@ pub fn initial() -> Style {
         fill: Ink::Unset,
         stroke: Ink::Unset,
         aspect: None,
+        dark: false,
         masked: false,
         customs: None,
     }
@@ -310,6 +313,7 @@ impl Style {
         s.deco = self.deco;
         s.list_style = self.list_style;
         s.visible = self.visible;
+        s.dark = self.dark;
         s.collapse = self.collapse;
         s.spacing = self.spacing;
         s.customs = self.customs.clone();
@@ -413,6 +417,7 @@ enum P {
     Mask,
     Fill,
     Stroke,
+    Scheme,
     Count,
 }
 
@@ -421,6 +426,7 @@ const NP: usize = P::Count as usize;
 fn longhand(n: &str) -> Option<P> {
     Some(match n {
         "display" => P::Display,
+        "color-scheme" => P::Scheme,
         "position" => P::Position,
         "float" => P::Float,
         "clear" => P::Clear,
@@ -505,7 +511,7 @@ fn longhand(n: &str) -> Option<P> {
 }
 
 fn inherited(p: P) -> bool {
-    matches!(p, P::Color | P::Family | P::Size | P::Weight | P::FStyle | P::LineH | P::Align | P::Ws | P::Transform | P::List | P::Visibility | P::Collapse | P::Spacing)
+    matches!(p, P::Color | P::Family | P::Size | P::Weight | P::FStyle | P::LineH | P::Align | P::Ws | P::Transform | P::List | P::Visibility | P::Collapse | P::Spacing | P::Scheme)
 }
 
 /// Splits values at whitespace outside parentheses.
@@ -1221,13 +1227,51 @@ struct Key {
 }
 
 pub fn media_key(sheets: &[Arc<Sheet>], vw: f32, vh: f32) -> Vec<bool> {
-    sheets.iter().flat_map(|s| s.media.iter().map(move |m| media_matches(m, vw, vh))).collect()
+    media_key_in(sheets, vw, vh, css::dark())
+}
+
+/// The last one is not a query: it is whether dark pages are liked, which light-dark()
+/// goes by too.
+fn media_key_in(sheets: &[Arc<Sheet>], vw: f32, vh: f32, dark: bool) -> Vec<bool> {
+    sheets.iter().flat_map(|s| s.media.iter().map(move |m| media_matches(m, vw, vh, dark))).chain([dark]).collect()
+}
+
+/// Whether a color-scheme value makes a box dark.
+fn scheme_dark(v: &str, liked: bool) -> bool {
+    let has = |w: &str| v.split_whitespace().any(|x| x.eq_ignore_ascii_case(w));
+    has("dark") && (liked || !has("light"))
+}
+
+/// A value with each light-dark() replaced by the one of its two that counts.
+fn pick_scheme(v: &str, dark: bool) -> String {
+    let mut out = v.to_string();
+    for _ in 0..32 {
+        let Some(at) = out.to_ascii_lowercase().find("light-dark(") else { break };
+        let from = at + "light-dark(".len();
+        let mut depth = 1;
+        let end = out[from..].bytes().position(|b| {
+            depth += (b == b'(') as i32 - (b == b')') as i32;
+            depth == 0
+        });
+        let Some(end) = end.map(|e| from + e) else { break };
+        let one = split_top(&out[from..end], b',').get(dark as usize).map_or("", |s| s.trim()).to_string();
+        out.replace_range(at..=end, &one);
+    }
+    out
 }
 
 impl Cascade<'_> {
     pub fn run(&self) -> Styles {
+        self.run_in(css::dark())
+    }
+
+    fn run_in(&self, dark: bool) -> Styles {
         let ix = build_index(self.sheets);
-        let mk = media_key(self.sheets, self.vw, self.vh);
+        let mk = media_key_in(self.sheets, self.vw, self.vh, dark);
+        // a page can say it has dark colours in its head too
+        let meta = (0..self.dom.nodes.len() as NodeId)
+            .filter(|&n| self.dom.tag(n) == t::meta && self.dom.attr(n, t::name).is_some_and(|v| v.eq_ignore_ascii_case("color-scheme")))
+            .find_map(|n| self.dom.attr(n, t::content));
         let mut media_ok: Vec<Vec<bool>> = Vec::new();
         let mut k = 0;
         for s in self.sheets {
@@ -1291,6 +1335,11 @@ impl Cascade<'_> {
             }
             // presentational attributes, then the style attribute
             hints(self.dom, n, &mut extra);
+            if e.tag == t::html
+                && let Some(v) = meta
+            {
+                extra.push(Decl { name: "color-scheme".into(), value: v.into(), important: false });
+            }
             let hint_n = extra.len();
             if let Some(sa) = self.dom.attr(n, t::style) {
                 extra.extend(css::parse_decls(sa));
@@ -1301,7 +1350,7 @@ impl Cascade<'_> {
             }
             matched.sort_by(|a, b| a.0.cmp(&b.0));
             let parent = if pidx == NONE { &root } else { &st.list[pidx as usize] };
-            let s = compute(&matched, parent, rem, self.vw, self.vh, self.dom, n);
+            let s = compute(&matched, parent, rem, self.vw, self.vh, dark, self.dom, n);
             if e.tag == t::html {
                 rem = s.font_size;
             }
@@ -1310,7 +1359,7 @@ impl Cascade<'_> {
                     continue;
                 }
                 list.sort_by(|a, b| a.0.cmp(&b.0));
-                let ps = compute(list, &s, rem, self.vw, self.vh, self.dom, n);
+                let ps = compute(list, &s, rem, self.vw, self.vh, dark, self.dom, n);
                 if ps.content.is_some() && ps.display != Display::None {
                     if k == 0 {
                         st.before.insert(n, ps);
@@ -1481,7 +1530,8 @@ fn substitute(v: &str, customs: &Option<Arc<CNode>>, depth: u8) -> Option<String
     Some(out)
 }
 
-fn compute(decls: &[(Key, &Decl)], parent: &Style, rem: f32, vw: f32, vh: f32, dom: &Dom, n: NodeId) -> Style {
+#[allow(clippy::too_many_arguments)]
+fn compute(decls: &[(Key, &Decl)], parent: &Style, rem: f32, vw: f32, vh: f32, dark: bool, dom: &Dom, n: NodeId) -> Style {
     let mut s = parent.child();
     // custom properties first, since every other value may refer to them
     let mut own: Vec<(u32, Arc<str>)> = Vec::new();
@@ -1517,6 +1567,16 @@ fn compute(decls: &[(Key, &Decl)], parent: &Style, rem: f32, vw: f32, vh: f32, d
             win[p as usize] = Some(v);
         }
     }
+    // then whether it is dark, since colours may come in pairs
+    if let Some(v) = win[P::Scheme as usize].take() {
+        s.dark = match v.trim() {
+            "inherit" | "unset" | "revert" | "revert-layer" => parent.dark,
+            v => scheme_dark(v, dark),
+        };
+        if s.dark && dom.tag(n) == t::html {
+            s.color = [255, 255, 255, 255];
+        }
+    }
     // font size first: em units elsewhere depend on it
     if let Some(v) = win[P::Size as usize].take() {
         apply(P::Size, &v, &mut s, parent, rem, vw, vh, dom, n);
@@ -1548,6 +1608,13 @@ fn compute(decls: &[(Key, &Decl)], parent: &Style, rem: f32, vw: f32, vh: f32, d
 
 #[allow(clippy::too_many_arguments)]
 fn apply(p: P, v: &str, s: &mut Style, parent: &Style, rem: f32, vw: f32, vh: f32, dom: &Dom, n: NodeId) {
+    let picked;
+    let v = if v.contains("light-dark(") {
+        picked = pick_scheme(v, s.dark);
+        picked.as_str()
+    } else {
+        v
+    };
     let lv = v.trim().to_ascii_lowercase();
     if matches!(lv.as_str(), "inherit" | "initial" | "unset" | "revert" | "revert-layer") {
         let from = if lv == "inherit" || ((lv == "unset" || lv.starts_with("revert")) && inherited(p)) { parent.clone() } else { initial() };
@@ -1955,6 +2022,8 @@ fn apply(p: P, v: &str, s: &mut Style, parent: &Style, rem: f32, vw: f32, vh: f3
             s.aspect = r.filter(|r| *r > 0.0);
         }
         P::Mask => s.masked = lv != "none",
+        // read before the rest, in compute
+        P::Scheme => {}
         P::Count => {}
     }
 }
@@ -2243,6 +2312,7 @@ fn copy(p: P, s: &mut Style, f: &Style) {
         }
         P::Aspect => s.aspect = f.aspect,
         P::Mask => s.masked = f.masked,
+        P::Scheme => s.dark = f.dark,
         P::Count => {}
     }
 }
@@ -2252,6 +2322,25 @@ mod tests {
     use super::*;
     use crate::web::css::parse_sheet;
     use crate::web::parse::parse;
+
+    #[test]
+    fn a_page_with_dark_colours_shows_them_when_they_are_liked() {
+        let look = |html: &str, css: &str, dark: bool| {
+            let dom = parse(html);
+            let sheets = [Arc::new(parse_sheet(css))];
+            let st = Cascade { dom: &dom, sheets: &sheets, vw: 800.0, vh: 600.0 }.run_in(dark);
+            let of = |t| st.get(dom.find(t).unwrap()).unwrap().clone();
+            (of(t::html), of(t::p))
+        };
+        let css = ":root{color-scheme:light dark;--b:light-dark(rgb(1,2,3),#040506)}p{background:var(--b)}";
+        assert_eq!(look("<p>a", css, false).1.bg, [1, 2, 3, 255]);
+        let (html, p) = look("<p>a", css, true);
+        assert_eq!((p.bg, p.color, html.dark), ([4, 5, 6, 255], [255, 255, 255, 255], true));
+        // one that never says so stays light, and a tag in its head says so as well
+        assert!(!look("<p>a", "p{color:red}", true).0.dark);
+        assert!(look("<head><meta name=color-scheme content='light dark'></head><p>a", "", true).0.dark);
+        assert!(!look("<p>a", ":root{color-scheme:only light}", true).0.dark);
+    }
 
     #[test]
     fn a_transform_says_how_far_it_moves() {

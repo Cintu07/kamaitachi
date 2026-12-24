@@ -201,6 +201,10 @@ fn run(dom: &Dom, st: &Styles, text: &mut dyn TextEngine, img: &mut Images, base
     let mut lx = Layout { record, dom, st, text, out: DisplayList::new(), img, base, vw, vh, abs: vec![Vec::new()], intr: HashMap::new(), blockish: HashMap::new(), canvas: NONE, root: html, depth: 0, svg: Default::default() };
     let body = dom.find(t::body).unwrap_or(NONE);
     let hs = lx.style(html);
+    if hs.dark {
+        lx.out.bg = [0x12, 0x12, 0x12, 255];
+    }
+    let under = lx.out.bg;
     if hs.bg[3] > 0 {
         lx.out.bg = hs.bg;
         lx.canvas = html;
@@ -209,11 +213,11 @@ fn run(dom: &Dom, st: &Styles, text: &mut dyn TextEngine, img: &mut Images, base
         lx.canvas = body;
     }
     if lx.out.bg[3] < 255 {
-        // the canvas is opaque; blend over white
+        // the canvas is opaque: blend over what is under every page
         let c = lx.out.bg;
         let a = c[3] as f32 / 255.0;
-        let mix = |v: u8| (v as f32 * a + 255.0 * (1.0 - a)) as u8;
-        lx.out.bg = [mix(c[0]), mix(c[1]), mix(c[2]), 255];
+        let mix = |k: usize| (c[k] as f32 * a + under[k] as f32 * (1.0 - a)) as u8;
+        lx.out.bg = [mix(0), mix(1), mix(2), 255];
     }
     let mut floats = Floats::default();
     let b = lx.block(html, 0.0, 0.0, vw, Opt { cbh: Some(vh), ..Default::default() }, &mut floats);

@@ -121,4 +121,5 @@ pub fn refresh() {
         s.frame[3] = (p.tint * 255 / 100) as u8;
     }
     CURRENT.with(|c| c.set(s));
+    crate::web::css::set_dark(!s.light);
 }

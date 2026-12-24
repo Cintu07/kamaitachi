@@ -723,22 +723,33 @@ fn sibs(dom: &Dom, n: NodeId, after: bool, same_tag: bool) -> usize {
     k
 }
 
-/// Whether a media query list holds for this viewport (css px).
-pub fn media_matches(q: &str, vw: f32, vh: f32) -> bool {
-    q.split('\u{1}').all(|part| media_list(part, vw, vh))
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether pages are told that the reader likes them dark.
+pub fn dark() -> bool {
+    DARK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-fn media_list(q: &str, vw: f32, vh: f32) -> bool {
+pub fn set_dark(on: bool) {
+    DARK.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a media query list holds for this viewport (css px).
+pub fn media_matches(q: &str, vw: f32, vh: f32, dark: bool) -> bool {
+    q.split('\u{1}').all(|part| media_list(part, vw, vh, dark))
+}
+
+fn media_list(q: &str, vw: f32, vh: f32, dark: bool) -> bool {
     let q = q.trim();
     if q.is_empty() {
         return true;
     }
-    split_top(q, b',').into_iter().any(|one| media_one(&one.trim().to_ascii_lowercase(), vw, vh))
+    split_top(q, b',').into_iter().any(|one| media_one(&one.trim().to_ascii_lowercase(), vw, vh, dark))
 }
 
-fn media_one(q: &str, vw: f32, vh: f32) -> bool {
+fn media_one(q: &str, vw: f32, vh: f32, dark: bool) -> bool {
     // queries are often spread over lines, or written with no space after a bracket
-    let q = q.replace(')', ") ").replace('(', " (").split_whitespace().collect::<Vec<_>>().join(" ").replace(" )", ")");
+    let q = q.replace(')', ") ").replace('(', " (").split_whitespace().collect::<Vec<_>>().join(" ").replace(" )", ")").replace("calc (", "calc(");
     let q = q.as_str();
     let (neg, q) = match q.strip_prefix("not ") {
         Some(r) => (true, r.trim()),
@@ -751,7 +762,7 @@ fn media_one(q: &str, vw: f32, vh: f32) -> bool {
         let (is_or, term) = term;
         let term = term.trim();
         let v = if let Some(inner) = term.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
-            feature(inner.trim(), vw, vh)
+            feature(inner.trim(), vw, vh, dark)
         } else {
             matches!(term, "screen" | "all" | "")
         };
@@ -770,6 +781,11 @@ fn media_one(q: &str, vw: f32, vh: f32) -> bool {
 
 fn css_px(v: &str) -> Option<f32> {
     let v = v.trim();
+    if v.starts_with("calc(") {
+        // em here is the browser's own size, whatever the page sets
+        let c = super::style::Ctx { em: 16.0, rem: 16.0, vw: 0.0, vh: 0.0 };
+        return super::style::parse_len(v, &c)?.get(0.0);
+    }
     let num: String = v.chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
     let n: f32 = num.parse().ok()?;
     let unit = &v[num.len()..];
@@ -779,7 +795,7 @@ fn css_px(v: &str) -> Option<f32> {
     })
 }
 
-fn feature(f: &str, vw: f32, vh: f32) -> bool {
+fn feature(f: &str, vw: f32, vh: f32, dark: bool) -> bool {
     if let Some((name, val)) = f.split_once(':') {
         let val = val.trim();
         return match name.trim() {
@@ -788,7 +804,7 @@ fn feature(f: &str, vw: f32, vh: f32) -> bool {
             "min-height" => css_px(val).is_some_and(|x| vh >= x),
             "max-height" => css_px(val).is_some_and(|x| vh <= x),
             "orientation" => (val == "landscape") == (vw >= vh),
-            "prefers-color-scheme" => val == "light",
+            "prefers-color-scheme" => val == if dark { "dark" } else { "light" },
             "prefers-reduced-motion" => val == "no-preference",
             "hover" | "any-hover" => val == "hover",
             "pointer" | "any-pointer" => val == "fine",
@@ -850,16 +866,30 @@ mod tests {
     use super::*;
     use crate::web::parse::parse;
 
+    #[test]
+    fn a_media_query_can_add_up_its_width() {
+        let q = "(width < calc(1rem * 2 + (15rem + 2rem) * 2 + 31rem))";
+        assert!(media_matches(q, 1000.0, 800.0, false));
+        assert!(!media_matches(q, 1100.0, 800.0, false));
+    }
+
+    #[test]
+    fn a_page_is_told_which_look_you_like() {
+        assert!(media_matches("(prefers-color-scheme: dark)", 800.0, 600.0, true));
+        assert!(!media_matches("(prefers-color-scheme: dark)", 800.0, 600.0, false));
+        assert!(media_matches("screen and (prefers-color-scheme:light)", 800.0, 600.0, false));
+    }
+
     /// Hacker News writes its phone query over three lines, with a space before each
     /// colon. Whitespace in a media query is never significant.
     #[test]
     fn media_queries_ignore_how_they_are_spaced() {
         let hn = "only screen\nand (min-width : 300px)\nand (max-width : 750px)";
-        assert!(media_matches(hn, 393.0, 800.0));
-        assert!(!media_matches(hn, 900.0, 800.0));
-        assert!(media_matches("screen\tand\t(max-width:750px)", 393.0, 800.0));
-        assert!(media_matches("(min-width:300px)and (max-width:750px)", 393.0, 800.0));
-        assert!(media_matches("not  all and (max-width: 100px)", 393.0, 800.0));
+        assert!(media_matches(hn, 393.0, 800.0, false));
+        assert!(!media_matches(hn, 900.0, 800.0, false));
+        assert!(media_matches("screen\tand\t(max-width:750px)", 393.0, 800.0, false));
+        assert!(media_matches("(min-width:300px)and (max-width:750px)", 393.0, 800.0, false));
+        assert!(media_matches("not  all and (max-width: 100px)", 393.0, 800.0, false));
     }
 
     #[test]
@@ -901,12 +931,12 @@ mod tests {
         assert_eq!(s.rules.len(), 4);
         assert!(s.rules[0].decls[0].important);
         assert_eq!(&*s.rules[0].decls[1].name, "--x");
-        assert!(media_matches(&s.media[s.rules[1].media as usize], 500.0, 800.0));
-        assert!(!media_matches(&s.media[s.rules[1].media as usize], 900.0, 800.0));
-        assert!(!media_matches(&s.media[s.rules[2].media as usize], 900.0, 800.0));
+        assert!(media_matches(&s.media[s.rules[1].media as usize], 500.0, 800.0, false));
+        assert!(!media_matches(&s.media[s.rules[1].media as usize], 900.0, 800.0, false));
+        assert!(!media_matches(&s.media[s.rules[2].media as usize], 900.0, 800.0, false));
         assert_eq!(s.rules[3].decls.len(), 2);
-        assert!(media_matches("(width >= 600px) and (orientation: landscape)", 900.0, 600.0));
-        assert!(media_matches("(400px <= width <= 700px)", 500.0, 600.0));
+        assert!(media_matches("(width >= 600px) and (orientation: landscape)", 900.0, 600.0, false));
+        assert!(media_matches("(400px <= width <= 700px)", 500.0, 600.0, false));
     }
 
     #[test]
