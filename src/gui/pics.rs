@@ -28,6 +28,8 @@ pub(super) struct Pics {
     spots: Vec<Spot>,
     /// the display list the spots were taken from: its item count and height
     sig: (usize, u32),
+    /// dark drawings are turned light, for a page that is
+    flip: bool,
     /// being decoded now
     pub busy: std::collections::HashSet<u32>,
 }
@@ -81,13 +83,52 @@ impl Pics {
 }
 
 /// Decodes pictures off the window's thread, each sent back as it is ready.
-fn decode(jobs: Vec<(u32, Arc<[u8]>, u32, u32)>, tab: u64, seq: u64, shared: Arc<Shared>) {
+fn decode(jobs: Vec<(u32, Arc<[u8]>, u32, u32)>, flip: bool, tab: u64, seq: u64, shared: Arc<Shared>) {
     std::thread::spawn(move || {
         for (id, raw, w, h) in jobs {
-            let px = image::decode(&raw, w, h);
+            let mut px = image::decode(&raw, w, h);
+            if flip && let Some((_, _, px)) = &mut px {
+                lighten(px);
+            }
             shared.post(Msg::Pixels { tab, seq, id, px });
         }
     });
+}
+
+/// Turns the black of a drawing with nothing behind it white, so a logo made for a white
+/// page shows on one that was darkened. A photo, or a drawing that brings its own
+/// background, is left alone. `px` is premultiplied BGRA.
+fn lighten(px: &mut [u8]) {
+    let ink = |p: &[u8]| {
+        let (hi, lo) = (p[0].max(p[1]).max(p[2]) as u32, p[0].min(p[1]).min(p[2]) as u32);
+        let a = p[3] as u32;
+        a > 0 && hi * 255 < 110 * a && (hi - lo) * 255 < 40 * a
+    };
+    let all = px.len() / 4;
+    let (mut clear, mut black, mut solid) = (0, 0, 0);
+    // a drawing has a few colours, a photo hundreds: 5 bits of each channel, one bit a colour
+    let mut seen = vec![0u64; 512];
+    for p in px.chunks_exact(4) {
+        if p[3] < 32 {
+            clear += 1;
+        } else if p[3] >= 250 {
+            solid += 1;
+            black += ink(p) as usize;
+            let c = (p[0] as usize >> 3) << 10 | (p[1] as usize >> 3) << 5 | p[2] as usize >> 3;
+            seen[c >> 6] |= 1 << (c & 63);
+        }
+    }
+    let colours: u32 = seen.iter().map(|w| w.count_ones()).sum();
+    if clear * 10 < all || black * 10 < solid || black == 0 || colours > 64 {
+        return;
+    }
+    for p in px.chunks_exact_mut(4) {
+        if ink(p) {
+            for k in 0..3 {
+                p[k] = p[3] - p[k].min(p[3]);
+            }
+        }
+    }
 }
 
 impl App {
@@ -104,6 +145,11 @@ impl App {
             pics.take_inline(&p.images);
         }
         pics.take_spots(dl);
+        let flip = darkened(dl);
+        if flip != pics.flip {
+            pics.flip = flip;
+            t.tex.clear();
+        }
         let near = pics.between(t.scroll - NEAR * vh, t.scroll + (1.0 + NEAR) * vh);
         let keep = pics.between(t.scroll - FAR * vh, t.scroll + (1.0 + FAR) * vh);
         t.tex.retain(|id, _| keep.contains(id));
@@ -117,7 +163,7 @@ impl App {
             jobs.push((id, raw.clone(), (w * k).ceil() as u32, (h * k).ceil() as u32));
         }
         if !jobs.is_empty() {
-            decode(jobs, t.id, t.seq, self.shared.clone());
+            decode(jobs, flip, t.id, t.seq, self.shared.clone());
         }
     }
 
@@ -134,10 +180,13 @@ impl App {
                 continue;
             }
             let (Some(Some(raw)), Some(&(w, h))) = (pics.raw.get(id as usize), pics.want.get(&id)) else { continue };
-            if let Some((pw, ph, px)) = image::decode(raw, (w * k).ceil() as u32, (h * k).ceil() as u32)
-                && let Ok(img) = self.gpu.image(pw, ph, &px)
-            {
-                t.tex.insert(id, img);
+            if let Some((pw, ph, mut px)) = image::decode(raw, (w * k).ceil() as u32, (h * k).ceil() as u32) {
+                if pics.flip {
+                    lighten(&mut px);
+                }
+                if let Ok(img) = self.gpu.image(pw, ph, &px) {
+                    t.tex.insert(id, img);
+                }
             }
         }
     }
@@ -153,5 +202,41 @@ impl App {
         {
             t.tex.insert(id, img);
         }
+    }
+}
+
+/// Whether a page drawn light is turned dark: only in a dark look, when that is on, and
+/// when the page has no dark colours of its own.
+pub(super) fn darkened(dl: &DisplayList) -> bool {
+    !sk().light && prefs::get().darken && colour::luminance(dl.bg) > 0.35
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_black_logo_turns_light_and_a_photo_does_not() {
+        let mut logo = [[0u8, 0, 0, 0]; 60].concat();
+        logo.extend([[10u8, 10, 10, 255]; 30].concat());
+        logo.extend([[20u8, 20, 200, 255]; 10].concat());
+        // half see-through at the edge of a letter, premultiplied
+        logo.extend([5, 5, 5, 128]);
+        lighten(&mut logo);
+        assert_eq!(logo[240..244], [245, 245, 245, 255]);
+        assert_eq!(logo[360..364], [20, 20, 200, 255]);
+        assert_eq!(logo[400..404], [123, 123, 123, 128]);
+        // nothing see-through: it has its own background
+        let mut card = [[10u8, 10, 10, 255]; 50].concat();
+        card.extend([[255u8, 255, 255, 255]; 50].concat());
+        let was = card.clone();
+        lighten(&mut card);
+        assert_eq!(card, was);
+        // a cut-out photo: see-through round it, and many colours
+        let mut photo = [[0u8, 0, 0, 0]; 60].concat();
+        photo.extend((0..200u8).flat_map(|v| [v, v / 2, v / 3, 255]));
+        let was = photo.clone();
+        lighten(&mut photo);
+        assert_eq!(photo, was);
     }
 }

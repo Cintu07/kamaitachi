@@ -2983,6 +2983,9 @@ impl App {
                     let _ = write_bmp(&p, w, h, &px);
                 }
                 eprintln!("shot: {} ({} ms, {:.1} mb private, {:.1} mb chromium, gpu {})", p, self.started.elapsed().as_millis(), private_mb(), self.full_mb, self.gpu.name());
+                // one is enough: a page still moving would ask for frame after frame, and
+                // the message to stop only comes once there are no others
+                self.shot = None;
                 unsafe { PostQuitMessage(0) };
                 return;
             }
@@ -3043,8 +3046,13 @@ impl App {
         };
         // in Night, a page that is only light is turned dark: each colour's lightness is
         // turned over and its hue kept, so white is near black and blue links stay blue
-        let dark = !sk().light && prefs::get().darken && colour::luminance(dl.bg) > 0.35;
-        let tone = |c: Rgba| if dark { night(c) } else { c };
+        let dark = pics::darkened(dl);
+        // a box that is dark already stays as it is, and so do the words on it: turned over,
+        // a black header would be the one white thing on the page. `on` has the boxes drawn
+        // so far that hide what is under them, and whether each was left alone
+        let mut on: Vec<([f32; 4], bool)> = Vec::new();
+        let kept = |on: &[([f32; 4], bool)], x: f32, y: f32| on.iter().rev().find(|(r, _)| x >= r[0] && x < r[2] && y >= r[1] && y < r[3]).is_some_and(|b| b.1);
+        let tone = |c: Rgba, keep: bool| if dark && !keep { night(c) } else { c };
         let gpu = &mut self.gpu;
         let mut skip_text = false;
         for it in &dl.items {
@@ -3077,13 +3085,21 @@ impl App {
                     if r.y + r.h < y0 || r.y > y1 {
                         continue;
                     }
-                    gpu.rect(ox + r.x * k, r.y * k + oy, r.w * k, r.h * k, tone(color), radius * k, clipf(clip));
+                    let mut keep = false;
+                    if dark {
+                        let solid = color[3] > 200 && r.w >= 24.0 && r.h >= 12.0;
+                        keep = if solid { colour::luminance(color) < 0.05 } else { kept(&on, r.x + r.w / 2.0, r.y + r.h / 2.0) };
+                        if solid {
+                            on.push(([r.x, r.y, r.x + r.w, r.y + r.h], keep));
+                        }
+                    }
+                    gpu.rect(ox + r.x * k, r.y * k + oy, r.w * k, r.h * k, tone(color, keep), radius * k, clipf(clip));
                 }
                 Item::Ring { r, width, color, radius, clip } => {
                     if r.y + r.h < y0 || r.y > y1 {
                         continue;
                     }
-                    gpu.ring(ox + r.x * k, r.y * k + oy, r.w * k, r.h * k, width * k, tone(color), radius * k, clipf(clip));
+                    gpu.ring(ox + r.x * k, r.y * k + oy, r.w * k, r.h * k, width * k, tone(color, dark && kept(&on, r.x + r.w / 2.0, r.y + r.h / 2.0)), radius * k, clipf(clip));
                 }
                 Item::Text { start, len, color, clip } => {
                     if len == 0 {
@@ -3093,7 +3109,7 @@ impl App {
                     if gs[gs.len() - 1].y < y0 || gs[0].y > y1 + 40.0 {
                         continue;
                     }
-                    let cc = gpu::rgba(tone(color), 1.0);
+                    let cc = gpu::rgba(tone(color, dark && kept(&on, gs[0].x + 1.0, gs[0].y - 4.0)), 1.0);
                     let cl = clipf(clip);
                     for g in gs {
                         gpu.glyph(g.face, g.size * k, g.id, ox + g.x * k, g.y * k + oy, cc, cl);
