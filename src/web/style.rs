@@ -216,6 +216,8 @@ pub struct Style {
     pub content: Option<Arc<str>>,
     /// clipped to nothing (the "visually hidden" pattern) or moved off screen
     pub gone: bool,
+    /// how far a transform moves the box, right and down; percentages are of its own size
+    pub moved: Option<Arc<(L, L)>>,
     /// what css asks an SVG shape to be filled and drawn round with. Inheriting is left to
     /// the SVG itself, where a shape's own attribute still wins over what it inherits
     pub fill: Ink,
@@ -283,6 +285,7 @@ pub fn initial() -> Style {
         spacing: 0.0,
         content: None,
         gone: false,
+        moved: None,
         fill: Ink::Unset,
         stroke: Ink::Unset,
         aspect: None,
@@ -1938,10 +1941,10 @@ fn apply(p: P, v: &str, s: &mut Style, parent: &Style, rem: f32, vw: f32, vh: f3
             }
         }
         P::XForm => {
-            // off-canvas panels a script would slide in
-            if (lv.contains("translatex(-100%)") || lv.contains("translatex(100%)") || lv.contains("translatey(-100%)") || lv.contains("translate(-100%") || lv.contains("scale(0)")) && matches!(s.position, 2 | 3) {
+            if lv.contains("scale(0)") && matches!(s.position, 2 | 3) {
                 s.gone = true;
             }
+            s.moved = translation(&lv, &c).map(Arc::new);
         }
         P::Aspect => {
             let w = lv.replace(' ', "");
@@ -1954,6 +1957,40 @@ fn apply(p: P, v: &str, s: &mut Style, parent: &Style, rem: f32, vw: f32, vh: f3
         P::Mask => s.masked = lv != "none",
         P::Count => {}
     }
+}
+
+/// How far a `transform` or `translate` value moves a box. Turning and scaling are not
+/// drawn, so only the moves among its functions count.
+fn translation(v: &str, c: &Ctx) -> Option<(L, L)> {
+    let one = |v: &str| parse_len(v, c).filter(|l| matches!(l, L::V(..)));
+    let add = |a: L, b: L| match (a, b) {
+        (L::V(p, q), L::V(r, s)) => L::V(p + r, q + s),
+        (a, _) => a,
+    };
+    let (mut x, mut y) = (L::ZERO, L::ZERO);
+    for w in words(v) {
+        let Some((name, args)) = w.split_once('(').and_then(|(n, a)| Some((n, a.strip_suffix(')')?))) else { break };
+        let args = split_top(args, b',');
+        let (dx, dy) = match name {
+            "translate" | "translate3d" => (args.first().and_then(|a| one(a)), args.get(1).and_then(|a| one(a))),
+            "translatex" => (args.first().and_then(|a| one(a)), None),
+            "translatey" => (None, args.first().and_then(|a| one(a))),
+            "matrix" => {
+                let px = |k: usize| args.get(k).and_then(|a| a.trim().parse::<f32>().ok()).map(L::px);
+                (px(4), px(5))
+            }
+            _ => (None, None),
+        };
+        x = add(x, dx.unwrap_or(L::ZERO));
+        y = add(y, dy.unwrap_or(L::ZERO));
+    }
+    // the translate property: one or two lengths with no function round them
+    let mut plain = words(v).into_iter().map(one);
+    if let Some(Some(a)) = plain.next() {
+        x = a;
+        y = plain.next().flatten().unwrap_or(L::ZERO);
+    }
+    (x != L::ZERO || y != L::ZERO).then_some((x, y))
 }
 
 fn ts(s: &str, c: &Ctx) -> Ts {
@@ -2199,7 +2236,11 @@ fn copy(p: P, s: &mut Style, f: &Style) {
         P::Collapse => s.collapse = f.collapse,
         P::Spacing => s.spacing = f.spacing,
         P::Content => s.content = f.content.clone(),
-        P::Clip | P::ClipPath | P::XForm => s.gone = f.gone,
+        P::Clip | P::ClipPath => s.gone = f.gone,
+        P::XForm => {
+            s.gone = f.gone;
+            s.moved = f.moved.clone();
+        }
         P::Aspect => s.aspect = f.aspect,
         P::Mask => s.masked = f.masked,
         P::Count => {}
@@ -2211,6 +2252,18 @@ mod tests {
     use super::*;
     use crate::web::css::parse_sheet;
     use crate::web::parse::parse;
+
+    #[test]
+    fn a_transform_says_how_far_it_moves() {
+        let t = |v: &str| translation(v, &ctx());
+        assert_eq!(t("translatex(calc(-100% - 10px))"), Some((L::V(-10.0, -100.0), L::ZERO)));
+        assert_eq!(t("translate(-50%, -50%) rotate(45deg)"), Some((L::V(0.0, -50.0), L::V(0.0, -50.0))));
+        assert_eq!(t("rotate(45deg) translatey(8px)"), Some((L::ZERO, L::V(8.0, 0.0))));
+        assert_eq!(t("matrix(1, 0, 0, 1, 12, -4)"), Some((L::V(12.0, 0.0), L::V(-4.0, 0.0))));
+        assert_eq!(t("10px 20%"), Some((L::V(10.0, 0.0), L::V(0.0, 20.0))));
+        assert_eq!(t("none"), None);
+        assert_eq!(t("translate3d(0, 0, 0)"), None);
+    }
 
     fn ctx() -> Ctx {
         Ctx { em: 10.0, rem: 16.0, vw: 1000.0, vh: 800.0 }

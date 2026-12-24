@@ -104,6 +104,8 @@ struct BoxOut {
     mb: f32,
     ml: f32,
     mr: f32,
+    /// how far it is drawn from the place it takes up: a relative offset, a transform
+    off: (f32, f32),
     deco: Deco,
     start: Mark,
     content: Mark,
@@ -498,7 +500,7 @@ impl<'a> Layout<'a> {
             pbv += more;
         }
         let content = self.mark();
-        let positioned = s.position != 0;
+        let positioned = s.position != 0 || s.moved.is_some();
         if positioned {
             self.abs.push(Vec::new());
         }
@@ -547,7 +549,7 @@ impl<'a> Layout<'a> {
             h = content_w / a;
         }
         let bh = h + pbv;
-        let mut bo = BoxOut { x: bx, y: by, w, h: bh, mt: m[0], mb: m[2], ml: m[3], mr: m[1], deco, start, content, end: start };
+        let mut bo = BoxOut { x: bx, y: by, w, h: bh, mt: m[0], mb: m[2], ml: m[3], mr: m[1], off: (0.0, 0.0), deco, start, content, end: start };
         self.fill_deco(n, s, &bo);
         if s.display == Display::ListItem && s.list_style != 0 {
             self.marker(n, s, cx, cy);
@@ -579,14 +581,26 @@ impl<'a> Layout<'a> {
         if s.position == 1 {
             let dx = s.inset[3].get(cw).or_else(|| s.inset[1].get(cw).map(|r| -r)).unwrap_or(0.0);
             let dy = s.inset[0].get(cw).or_else(|| s.inset[2].get(cw).map(|v| -v)).unwrap_or(0.0);
-            if dx != 0.0 || dy != 0.0 {
-                self.translate(start, dx, dy);
-                bo.x += dx;
-                bo.y += dy;
-            }
+            bo.off = (dx, dy);
         }
-        if self.record && s.visible {
-            self.out.boxes.push((n, Rect::new(bo.x, bo.y, bo.w, bo.h)));
+        if let Some(m) = &s.moved {
+            bo.off.0 += m.0.or0(bo.w);
+            bo.off.1 += m.1.or0(bo.h);
+        }
+        let (dx, dy) = bo.off;
+        if dx != 0.0 || dy != 0.0 {
+            self.translate(start, dx, dy);
+        }
+        let r = Rect::new(bo.x + dx, bo.y + dy, bo.w, bo.h);
+        if s.position == 3 && s.moved.is_some() && (r.x + r.w <= 0.5 || r.y + r.h <= 0.5 || r.x >= self.vw - 0.5 || r.y >= self.vh - 0.5) {
+            // a panel waiting outside the window for a script to slide it in. The page
+            // scrolls it like the rest, which would bring it into sight
+            self.out.items.truncate(start.items);
+            self.out.links.truncate(start.links);
+            self.out.paras.truncate(start.paras);
+            bo.deco = Deco::default();
+        } else if self.record && s.visible {
+            self.out.boxes.push((n, r));
         }
         bo
     }
@@ -650,7 +664,7 @@ impl<'a> Layout<'a> {
     fn fill_deco(&mut self, n: NodeId, s: &Style, bo: &BoxOut) {
         let _ = n;
         let down = bo.deco.legend.map_or(0.0, |g| g.down);
-        let r = Rect::new(bo.x, bo.y + down, bo.w, (bo.h - down).max(0.0));
+        let r = Rect::new(bo.x + bo.off.0, bo.y + bo.off.1 + down, bo.w, (bo.h - down).max(0.0));
         let radius = s.radius.or0(bo.w).min(bo.w / 2.0).min(bo.h / 2.0).max(0.0);
         if let Some(i) = bo.deco.bg {
             self.out.items[i] = Item::Rect { r, color: s.bg, radius, clip: 0 };
@@ -722,7 +736,7 @@ impl<'a> Layout<'a> {
         let s = self.style(n);
         self.fill_deco(n, s, bo);
         // its own box was recorded at the old size, and a move of its contents took it along
-        let r = Rect::new(bo.x, bo.y, bo.w, h);
+        let r = Rect::new(bo.x + bo.off.0, bo.y + bo.off.1, bo.w, h);
         for b in self.out.boxes[bo.start.boxes..bo.end.boxes].iter_mut().filter(|b| b.0 == n) {
             b.1 = r;
         }
@@ -2868,6 +2882,33 @@ pub mod tests {
         let rows: Vec<Rect> = dl.boxes.iter().filter(|(n, _)| dom.tag(*n) == t::tr).map(|b| b.1).collect();
         assert_eq!(rows.len(), 2);
         assert!(rows[1].y >= cells[0].y + cells[0].h && rows[1].contains(rows[1].x + 1.0, rows[1].y + 1.0));
+    }
+
+    const INK: Rgba = [1, 2, 3, 255];
+
+    #[test]
+    fn a_menu_pushed_out_of_the_window_is_not_drawn() {
+        let css = ".menu{position:fixed;top:0;left:0;width:300px;height:100%;background:#010203;transform:translateX(calc(-100% - 10px))} #on:checked ~ .menu{transform:translateX(0)}";
+        assert!(rects(&render("<input type=checkbox id=on><div class=menu>menu</div>", css, 800.0), INK).is_empty());
+        // and it is there once its box is ticked
+        let r = rects(&render("<input type=checkbox id=on checked><div class=menu>menu</div>", css, 800.0), INK);
+        assert_eq!((r[0].x, r[0].w), (0.0, 300.0));
+    }
+
+    #[test]
+    fn a_transform_moves_a_box_by_its_own_size() {
+        let css = "body{margin:0}.wrap{position:relative;height:200px}.mid{position:absolute;left:50%;top:50%;width:100px;height:40px;background:#010203;transform:translate(-50%,-50%)}";
+        let r = rects(&render("<div class=wrap><div class=mid></div></div>", css, 400.0), INK);
+        assert_eq!((r[0].x, r[0].y), (150.0, 80.0));
+    }
+
+    #[test]
+    fn a_moved_box_leaves_the_rest_where_it_was() {
+        for how in ["transform:translateY(-30px)", "position:relative;top:-30px"] {
+            let css = format!("body{{margin:0}}.a{{height:50px;{how}}}.b{{height:10px;background:#010203}}");
+            let r = rects(&render("<div class=a></div><div class=b></div>", &css, 400.0), INK);
+            assert_eq!(r[0].y, 50.0, "{how}");
+        }
     }
 
     #[test]
